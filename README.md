@@ -10,6 +10,16 @@
 - **Element:** hover to highlight, scroll to step out to the parent or in to a child, then click.
 - **Visible area** or **full page** (Alt+Shift+F). Full pages are scrolled and stitched automatically, and fixed headers appear only once.
 - After selecting an area, lasso or element you can also **copy its text**, **find the media inside it**, or **scrape similar items**.
+- **Slides to PDF or PowerPoint (1.5.2):** for a Google Slides presentation published to the web (its address has `/presentation/d/e/…/pub`), where Google offers no download. Lassolve goes to the first slide, captures each slide as it appears, and stops when the slides stop changing; then it builds a **PDF**, a **PowerPoint (.pptx)** file, or both, on your computer. Each slide becomes a picture, so text isn’t editable. Keep the tab in front while it works, and use it only for decks you have the right to copy.
+
+### Fixes in 1.5.5
+- **The popup opens at its full size again.** 1.5.2 to 1.5.4 limited the popup to the window's width; but Chrome sizes a popup window to fit its content, so each waited for the other and the popup opened as a sliver. The popup now keeps its natural width, and shrinks to fit only if Chrome gives it a narrower window (as with heavy browser zoom). A test now opens it the way Chrome does.
+- **Download stays in one place.** In the editor, Format, Copy and Download sit together in the top-right corner at every window width, and the header stays in view as you scroll; the tools wrap beside or below them.
+- **Enter downloads,** straight after a Visible or Full page capture too. While you are typing a label, Enter finishes the label instead.
+
+### Accessibility (1.5.2)
+- **The popup always fits its window.** With browser zoom or large text, Chrome gives the popup fewer pixels to lay out in; it now steps down from four columns to three, then two, and labels wrap, so nothing is out of reach on the right. (Before 1.5.2, at 150% or 200% zoom, up to 18 buttons could sit past the right edge.)
+- **Open in a tab:** the footer link shows Lassolve in a full tab, at any size. Tools there act on the page you opened it from. The first time you use a tool from the tab, Chrome asks for access to web pages, because its one-time permission from clicking the icon doesn’t apply in a separate tab; if you'd rather not, open Lassolve on the page with Alt+Shift+L.
 
 ### Edit captures
 Arrow, box, circle, pen, highlighter, text, numbered steps, blur to hide private details, and crop. Undo and redo. Copy to the clipboard or download as PNG, JPG, WebP or **PDF**: either one page the size of the capture, or A4 pages ready to print (long captures are split across pages). In **My captures**, *Save all as one PDF* combines every capture into a single document. Your last 30 captures are kept in **My captures** so you can come back to them.
@@ -62,6 +72,8 @@ Works in Chrome 116 or later and other Chromium browsers (Edge, Brave, Opera, Vi
 manifest.json    Manifest V3 settings
 background.js    tools, screenshot capture and stitching, storage, downloads, menus, shortcuts
 toolkit.js       on-page tools in a Shadow DOM: selection, effects, inspector, scraper, media, hidden items
+slides.js        Slides to PDF or PowerPoint: steps through a published deck; small built-in PDF and .pptx writers
+tests/           the popup's opening size and fit at 100–250% zoom; Download's position and Enter in the editor; Slides to PDF end to end
 popup.html/js    the toolbar panel
 editor.html/js   capture editor and My captures library
 recorder.html/js screen recorder (with voice meters)

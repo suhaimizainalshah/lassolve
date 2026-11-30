@@ -64,11 +64,21 @@ select{height:34px;border:1px solid var(--line);border-radius:8px;background:var
 .toast.on{opacity:1;transform:translate(-50%,0)}
 kbd{font:600 11px ui-monospace,monospace;padding:1px 5px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;background:var(--soft)}
 @media (max-width:900px){.work{grid-template-columns:1fr}.side{display:none}}
+
+/* 1.5.5: Download stays in the same place. The header is three zones: the name, the tools (which wrap as needed) and the actions
+   (format, copy, download), which never wrap and sit in the top-right corner at every window width. The header stays in view. */
+.top{display:grid!important;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand mid acts";align-items:center;position:sticky;top:0;z-index:20}
+.top .brand{grid-area:brand}.top .mid{grid-area:mid;display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+.top .acts{grid-area:acts;display:flex;flex-wrap:nowrap;gap:8px;align-items:center;justify-self:end;align-self:start}.top .brand{align-self:start;min-height:36px;display:flex;align-items:center}   /* pinned to the top, however many lines the tools take */
+@media (max-width:980px){.top{grid-template-columns:auto minmax(0,1fr);grid-template-areas:"brand acts" "mid mid"}.top .acts{justify-self:end}}
+@media (max-width:640px){#markBtn{font-size:0;padding:0 10px}#markBtn::before{content:"✓";font-size:15px}}
+kbd.enter{font:600 11px ui-monospace,monospace;padding:0 5px;border:1px solid rgba(255,255,255,.45);border-radius:5px;margin-left:2px}
 </style>
 </head>
 <body>
 <header class="top">
   <a class="brand" href="editor.html"><img src="icons/icon48.png" alt="">Lassolve</a>
+  <div class="mid">
   <div class="grp" role="toolbar" aria-label="Tools" id="tools">
     <button class="tb" data-t="crop" title="Crop (C)" aria-label="Crop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2"/></svg></button>
     <button class="tb" data-t="arrow" aria-pressed="true" title="Arrow (A)" aria-label="Arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 19 19 5M10 5h9v9"/></svg></button>
@@ -83,11 +93,13 @@ kbd{font:600 11px ui-monospace,monospace;padding:1px 5px;border:1px solid var(--
   <div class="grp" id="colors" aria-label="Colour"></div>
   <select id="width" aria-label="Line width"><option value="3">Thin</option><option value="6" selected>Medium</option><option value="10">Thick</option></select>
   <div class="grp"><button class="tb" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button><button class="tb" id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button></div>
-  <span class="spacer"></span>
+  </div>
+  <div class="acts" id="acts">
   <select id="fmt" aria-label="File format"><option value="png">PNG</option><option value="jpeg">JPG</option><option value="webp">WebP</option><option value="pdf">PDF, one page</option><option value="pdfa4">PDF, A4 pages</option></select>
-  <button class="btn" id="markBtn" title="Mark this screenshot with ticks, comments, marks and audio, for a student">✓ Mark for feedback</button>
-  <button class="btn" id="copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>Copy</button>
-  <button class="btn primary" id="save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download</button>
+    <button class="btn" id="markBtn" title="Mark this screenshot with ticks, comments, marks and audio, for a student">✓ Mark for feedback</button>
+    <button class="btn" id="copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>Copy</button>
+    <button class="btn primary" id="save" title="Download (Enter)" aria-keyshortcuts="Enter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download <kbd class="enter" aria-hidden="true">Enter</kbd></button>
+  </div>
 </header>
 <div class="work">
   <main class="stage" id="stage"><canvas id="cv" aria-label="Your capture"></canvas></main>

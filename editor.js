@@ -196,6 +196,13 @@ async function gallery() {
 })();
 addEventListener("keydown", e => {
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return; const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  /* 1.5.5: Enter downloads, straight after a capture too. Not while typing (above), and a focused button keeps its own Enter. */
+  if (e.key === "Enter" && !mod && !e.shiftKey && !e.altKey) {
+    if (e.repeat) return;
+    const f = document.activeElement;
+    if (f && f.tagName === "BUTTON" && f.id !== "save") return;
+    e.preventDefault(); $("#save").click(); return;
+  }
   if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; } if (mod && k === "y") { e.preventDefault(); redo(); return; }
   if (mod && k === "s") { e.preventDefault(); save(); return; } if (mod && k === "c") { e.preventDefault(); copy(); return; }
   const map = { a: "arrow", r: "rect", o: "ellipse", p: "pen", h: "hl", t: "text", n: "num", b: "blur", c: "crop" }; if (!mod && map[k]) setTool(map[k]);
