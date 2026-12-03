@@ -84,6 +84,7 @@
   document.documentElement.appendChild(root);
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   function toast(msg, ms = 2600) { let t = sh.querySelector(".toast"); if (!t) { t = el("div", "toast"); t.setAttribute("role", "status"); app.appendChild(t); } t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), ms); }
+  function progress(t) { let p = sh.querySelector(".prog"); if (!t) { p?.remove(); return; } if (!p) { p = el("div", "prog"); app.appendChild(p); } p.textContent = t; }
   const ICON = {
     cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
@@ -167,16 +168,101 @@
   }
 
   /* ---------- capture (coordinated by the background script) ---------- */
-  async function capture(rect, points, kind) {
+  async function capture(rect, points, kind, title) {
     stopAll(true); hideUi(true);
-    const r = await send({ type: "captureRect", rect, points, kind, title: document.title });
-    hideUi(false); if (r?.error) toast(r.error, 4500);
+    const r = await send({ type: "captureRect", rect, points, kind, title: title || document.title });
+    hideUi(false); if (r?.error) toast(r.error, 4500); else if (r?.note) toast(r.note, 7000);
   }
   let hidden = [];
+  let capScroller = null, capScrollerPos = null, guardEls = new Set(); // the scroll container being captured, and its ancestors: hideFixed must never hide these
   function hideUi(on) { root.style.visibility = on ? "hidden" : ""; }
-  function prepare() { hideUi(true); document.documentElement.classList.add("__lassolve-cap"); if (!document.getElementById("__lassolve-style")) { const s = document.createElement("style"); s.id = "__lassolve-style"; s.textContent = "html.__lassolve-cap{scrollbar-width:none!important}html.__lassolve-cap::-webkit-scrollbar{display:none!important}html.__lassolve-cap,html.__lassolve-cap *{scroll-behavior:auto!important}"; document.head.appendChild(s); } return metrics(); }
-  function hideFixed() { if (hidden.length) return; document.querySelectorAll("body *").forEach(e => { const p = getComputedStyle(e).position; if ((p === "fixed" || p === "sticky") && e !== root) { hidden.push([e, e.style.visibility]); e.style.setProperty("visibility", "hidden", "important"); } }); }
-  function restore(scroll) { hidden.forEach(([e, v]) => (e.style.visibility = v)); hidden = []; document.documentElement.classList.remove("__lassolve-cap"); hideUi(false); if (scroll) scrollTo(scroll.x, scroll.y); }
+  /* 1.5.7: find the scroll container that actually holds the content being captured.
+     Some pages show their content inside a fixed viewer overlay whose content scrolls in a
+     NESTED scroller (the Nesta report viewer: a fixed overlay with a .pdf-report__scroller
+     inside), while the window itself does not scroll. Scrolling the window then moves nothing,
+     so the stitched capture is cut off and the page underneath leaks in. */
+  function isScrollable(el) {
+    if (!el || el === document.documentElement || el === document.body || el === root || root.contains(el)) return false;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === "hidden" || cs.display === "none") return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) return false;
+    const v = (cs.overflowY === "auto" || cs.overflowY === "scroll") && el.scrollHeight > el.clientHeight + 8 && el.clientHeight > 60;
+    const h = (cs.overflowX === "auto" || cs.overflowX === "scroll") && el.scrollWidth > el.clientWidth + 8 && el.clientWidth > 60;
+    return v || h;
+  }
+  function scrollables() { return [...document.querySelectorAll("body *")].filter(isScrollable); }
+  function fixedCover(el) { // a fixed element covering most of the viewport (a viewer overlay, a modal)
+    if (!el || el === root || root.contains(el)) return false;
+    const cs = getComputedStyle(el);
+    if (cs.position !== "fixed" || cs.visibility === "hidden" || cs.display === "none" || cs.pointerEvents === "none") return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && (r.width * r.height) >= 0.7 * innerWidth * innerHeight;
+  }
+  function topAtCenter(el) { const t = document.elementFromPoint(innerWidth / 2, innerHeight / 2); return t && (t === el || el.contains(t)); }
+  function scrollerInfo(el, rect, overlay) {
+    const b = el.getBoundingClientRect();
+    const ox = b.left + scrollX, oy = b.top + scrollY; // content origin in document coordinates
+    return { mode: "nested", overlay, originX: ox, originY: oy,
+      rect: { x: Math.max(0, rect.x - ox), y: Math.max(0, rect.y - oy), w: Math.min(rect.w, el.scrollWidth), h: Math.min(rect.h, el.scrollHeight) },
+      clientW: el.clientWidth, clientH: el.clientHeight, scrollW: el.scrollWidth, scrollH: el.scrollHeight,
+      boxLeft: b.left, boxTop: b.top, startX: el.scrollLeft, startY: el.scrollTop };
+  }
+  function detectCapture(rect) {
+    const list = scrollables();
+    // 1. a fixed overlay/viewer covering most of the viewport, with a nested scroller inside it
+    for (const sc of list) {
+      let a = sc;
+      while (a && a !== document.body) { if (fixedCover(a) && topAtCenter(a)) return { el: sc, rect: { x: 0, y: 0, w: sc.scrollWidth, h: sc.scrollHeight }, overlay: true, note: "This page shows its content inside a viewer. This capture is the viewer’s content only — close the viewer first for a full-page capture of the page underneath." }; a = a.parentElement; }
+    }
+    // 2. a fixed overlay covering most of the viewport but with no nested scroller: capture only what it shows
+    for (const el of [...document.querySelectorAll("body *")]) {
+      if (!fixedCover(el) || !topAtCenter(el)) continue;
+      if ((el.innerText || "").trim().length < 100) continue; // a fixed background has no text; a viewer does
+      const b = el.getBoundingClientRect();
+      return { overlayVisible: { x: b.left, y: b.top, w: b.width, h: b.height }, note: "This page shows its content inside a viewer that does not scroll. This capture is only what the viewer shows — close the viewer first for a full-page capture of the page underneath." };
+    }
+    // 3. a nested scroller holding most of the requested capture rect
+    if (rect) {
+      let best = null, bestArea = 0;
+      const rectArea = rect.w * rect.h;
+      for (const sc of list) {
+        const b = sc.getBoundingClientRect(), cx = b.left + scrollX, cy = b.top + scrollY;
+        const ox = Math.max(0, Math.min(cx + sc.scrollWidth, rect.x + rect.w) - Math.max(cx, rect.x));
+        const oy = Math.max(0, Math.min(cy + sc.scrollHeight, rect.y + rect.h) - Math.max(cy, rect.y));
+        if (ox * oy > bestArea) { bestArea = ox * oy; best = sc; }
+      }
+      if (best && bestArea >= 0.5 * rectArea) return { el: best, rect, overlay: false, note: null };
+    }
+    return { el: null, note: null };
+  }
+  function prepare(msg) {
+    hideUi(true); document.documentElement.classList.add("__lassolve-cap");
+    if (!document.getElementById("__lassolve-style")) { const s = document.createElement("style"); s.id = "__lassolve-style"; s.textContent = "html.__lassolve-cap{scrollbar-width:none!important}html.__lassolve-cap::-webkit-scrollbar{display:none!important}html.__lassolve-cap,html.__lassolve-cap *{scroll-behavior:auto!important}"; document.head.appendChild(s); }
+    const det = detectCapture(msg && msg.rect ? msg.rect : null);
+    capScroller = det.el || null;
+    let info = null, note = det.note || null;
+    if (capScroller) {
+      capScrollerPos = { x: capScroller.scrollLeft, y: capScroller.scrollTop };
+      capScroller.setAttribute("data-lassolve-scroller", "1");
+      styleTag("capscroll", "[data-lassolve-scroller]{scrollbar-width:none!important}[data-lassolve-scroller]::-webkit-scrollbar{display:none!important}");
+      guardEls = new Set(); let a = capScroller; while (a && a !== document.documentElement) { guardEls.add(a); a = a.parentElement; } // the scroller, the overlay holding it, and everything between: never hidden mid-capture
+      info = scrollerInfo(capScroller, det.rect, det.overlay); // measured after the scrollbar is hidden, so widths match the stitched image
+    } else { capScrollerPos = null; guardEls = new Set(); }
+    if (det.overlayVisible) info = { mode: "overlay-visible", rect: det.overlayVisible };
+    const m = metrics();
+    if (info) m.scroller = info;
+    if (note) m.note = note;
+    return m;
+  }
+  function hideFixed() { if (hidden.length) return; document.querySelectorAll("body *").forEach(e => { if (guardEls.has(e)) return; const p = getComputedStyle(e).position; if ((p === "fixed" || p === "sticky") && e !== root) { hidden.push([e, e.style.visibility]); e.style.setProperty("visibility", "hidden", "important"); } }); }
+  function restore(scroll) {
+    hidden.forEach(([e, v]) => (e.style.visibility = v)); hidden = [];
+    document.documentElement.classList.remove("__lassolve-cap"); styleTag("capscroll", null);
+    if (capScroller) { try { capScroller.removeAttribute("data-lassolve-scroller"); if (capScrollerPos) { capScroller.scrollTop = capScrollerPos.y; capScroller.scrollLeft = capScrollerPos.x; } } catch {} capScroller = null; capScrollerPos = null; }
+    guardEls = new Set();
+    hideUi(false); if (scroll) scrollTo(scroll.x, scroll.y);
+  }
   function metrics() { const d = document.documentElement, b = document.body; return { vw: d.clientWidth || innerWidth, vh: innerHeight, dpr: devicePixelRatio || 1, sx: scrollX, sy: scrollY, docW: Math.max(d.scrollWidth, b?.scrollWidth || 0, d.clientWidth), docH: Math.max(d.scrollHeight, b?.scrollHeight || 0, d.clientHeight) }; }
 
   /* ---------- page effects ---------- */
@@ -464,7 +550,7 @@
   window.__lassolve = {
     select: runSelection, capture, prepare, hideFixed, restore, metrics, toast, setFx, stopFx, fxState: () => Object.keys(fx),
     inspector, eyedropper, palette, openScraper, pickToScrape, openMedia, openHidden, findMedia, tables, repeatedGroups, itemsToTable,
-    progress: (t) => { let p = sh.querySelector(".prog"); if (!t) { p?.remove(); return; } if (!p) { p = el("div", "prog"); app.appendChild(p); } p.textContent = t; },
+    progress,
   };
   try {
     chrome.runtime.onMessage.addListener((m, _s, reply) => {
@@ -482,9 +568,16 @@
         }
         case "fx": L.setFx(m.name, m.on).then(reply); return true;
         case "fxState": r = L.fxState(); break;
-        case "prepare": r = L.prepare(); break;
+        case "prepare": r = L.prepare(m); break;
         case "hideFixed": L.hideFixed(); r = { ok: true }; break;
         case "scrollTo": scrollTo(m.x, m.y); setTimeout(() => reply({ sx: scrollX, sy: scrollY }), m.wait || 120); return true;
+        case "scrollScroller": { // 1.5.7: drive a nested scroll container; read back the position it actually reached
+          const el = capScroller || document.querySelector("[data-lassolve-scroller]");
+          if (!el) { r = { ok: false, error: "The scroll container is gone" }; break; }
+          el.scrollLeft = m.x; el.scrollTop = m.y;
+          setTimeout(() => { const b = el.getBoundingClientRect(); reply({ ok: true, sx: el.scrollLeft, sy: el.scrollTop, boxLeft: b.left, boxTop: b.top, clientW: el.clientWidth, clientH: el.clientHeight }); }, m.wait || 120);
+          return true;
+        }
         case "restore": L.restore(m.scroll); r = { ok: true }; break;
         case "progress": L.progress(m.text); r = { ok: true }; break;
         case "toast": L.toast(m.text, m.ms); r = { ok: true }; break;

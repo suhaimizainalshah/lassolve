@@ -28,35 +28,58 @@ async function shot(windowId) {
   return createImageBitmap(await (await fetch(url)).blob());
 }
 async function captureRect(tab, rect, points, kind, title) {
-  const send = m => chrome.tabs.sendMessage(tab.id, m), m = await send({ type: "prepare" }), dpr = m.dpr;
-  rect = { x: Math.max(0, rect.x), y: Math.max(0, rect.y), w: Math.min(rect.w, m.docW - Math.max(0, rect.x)), h: Math.min(rect.h, m.docH - Math.max(0, rect.y)) };
-  let W = rect.w * dpr, H = rect.h * dpr, scale = 1; if (H > 30000) scale = 30000 / H; if (W * H * scale * scale > 2.4e8) scale = Math.sqrt(2.4e8 / (W * H));
+  const send = m => chrome.tabs.sendMessage(tab.id, m), m = await send({ type: "prepare", rect }), dpr = m.dpr;
+  const sc = m.scroller || null, note = m.note || null;
+  /* 1.5.7: two scroll planes. The window plane (the old behaviour) scrolls the window and crops
+     from the viewport. The scroller plane scrolls a NESTED container (a viewer overlay's
+     scroller) and crops from that container's on-screen box instead: the window never moves,
+     and the underlying page is never in the shot. Both planes share one step loop. */
+  let capRect = { x: Math.max(0, rect.x), y: Math.max(0, rect.y), w: Math.min(rect.w, m.docW - Math.max(0, rect.x)), h: Math.min(rect.h, m.docH - Math.max(0, rect.y)) };
+  let plane = {
+    vpW: m.vw, vpH: m.vh, startX: m.sx, startY: m.sy,
+    scroll: async (x, y) => send({ type: "scrollTo", x, y, wait: 200 }),
+    screen: (pos, cx, cy) => ({ x: cx - pos.sx, y: cy - pos.sy }),
+  };
+  if (sc && sc.mode === "nested") {
+    capRect = { x: sc.rect.x, y: sc.rect.y, w: sc.rect.w, h: sc.rect.h };
+    plane = {
+      vpW: sc.clientW, vpH: sc.clientH, startX: sc.startX, startY: sc.startY,
+      scroll: async (x, y) => { const r = await send({ type: "scrollScroller", x, y, wait: 200 }); if (!r || r.ok === false) throw new Error(r?.error || "The scroll container disappeared during capture"); return { sx: r.sx, sy: r.sy, boxLeft: r.boxLeft, boxTop: r.boxTop }; },
+      screen: (pos, cx, cy) => ({ x: (pos.boxLeft ?? sc.boxLeft) + cx - pos.sx, y: (pos.boxTop ?? sc.boxTop) + cy - pos.sy }),
+    };
+  } else if (sc && sc.mode === "overlay-visible") {
+    capRect = { x: sc.rect.x + m.sx, y: sc.rect.y + m.sy, w: sc.rect.w, h: sc.rect.h }; // the overlay's visible box only; it fits the viewport, so no scrolling
+  }
+  if (capRect.w <= 0 || capRect.h <= 0) throw new Error("Nothing to capture there.");
+  let W = capRect.w * dpr, H = capRect.h * dpr, scale = 1; if (H > 30000) scale = 30000 / H; if (W * H * scale * scale > 2.4e8) scale = Math.sqrt(2.4e8 / (W * H));
   const cv = new OffscreenCanvas(Math.max(1, Math.round(W * scale)), Math.max(1, Math.round(H * scale))), x = cv.getContext("2d");
   const orig = { x: m.sx, y: m.sy };
   try {
     await wait(60);
-    const fits = rect.x >= m.sx && rect.y >= m.sy && rect.x + rect.w <= m.sx + m.vw + 1 && rect.y + rect.h <= m.sy + m.vh + 1;
-    const steps = []; if (fits) steps.push([m.sx, m.sy]); else for (let y = rect.y; y < rect.y + rect.h; y += m.vh) for (let xx = rect.x; xx < rect.x + rect.w; xx += m.vw) steps.push([xx, y]);
+    const fits = capRect.x >= plane.startX && capRect.y >= plane.startY && capRect.x + capRect.w <= plane.startX + plane.vpW + 1 && capRect.y + capRect.h <= plane.startY + plane.vpH + 1;
+    const steps = []; if (fits) steps.push([plane.startX, plane.startY]); else for (let y = capRect.y; y < capRect.y + capRect.h; y += plane.vpH) for (let xx = capRect.x; xx < capRect.x + capRect.w; xx += plane.vpW) steps.push([xx, y]);
     for (let i = 0; i < steps.length; i++) {
-      let pos = { sx: m.sx, sy: m.sy };
-      if (!fits) { pos = await send({ type: "scrollTo", x: steps[i][0], y: steps[i][1], wait: 200 }); if (i > 0) await send({ type: "hideFixed" }); }
+      let pos = { sx: plane.startX, sy: plane.startY, boxLeft: sc?.boxLeft, boxTop: sc?.boxTop };
+      if (!fits) { const r = await plane.scroll(steps[i][0], steps[i][1]); pos = { sx: r.sx, sy: r.sy, boxLeft: r.boxLeft, boxTop: r.boxTop }; if (i > 0) await send({ type: "hideFixed" }); }
       if (steps.length > 1) chrome.action.setBadgeText({ tabId: tab.id, text: `${i + 1}/${steps.length}` });
       const bmp = await shot(tab.windowId);
-      const vx0 = Math.max(rect.x, pos.sx), vy0 = Math.max(rect.y, pos.sy), vx1 = Math.min(rect.x + rect.w, pos.sx + m.vw), vy1 = Math.min(rect.y + rect.h, pos.sy + m.vh);
-      if (vx1 > vx0 && vy1 > vy0) x.drawImage(bmp, (vx0 - pos.sx) * dpr, (vy0 - pos.sy) * dpr, (vx1 - vx0) * dpr, (vy1 - vy0) * dpr, (vx0 - rect.x) * dpr * scale, (vy0 - rect.y) * dpr * scale, (vx1 - vx0) * dpr * scale, (vy1 - vy0) * dpr * scale);
+      const vx0 = Math.max(capRect.x, pos.sx), vy0 = Math.max(capRect.y, pos.sy), vx1 = Math.min(capRect.x + capRect.w, pos.sx + plane.vpW), vy1 = Math.min(capRect.y + capRect.h, pos.sy + plane.vpH);
+      if (vx1 > vx0 && vy1 > vy0) { const s0 = plane.screen(pos, vx0, vy0); x.drawImage(bmp, s0.x * dpr, s0.y * dpr, (vx1 - vx0) * dpr, (vy1 - vy0) * dpr, (vx0 - capRect.x) * dpr * scale, (vy0 - capRect.y) * dpr * scale, (vx1 - vx0) * dpr * scale, (vy1 - vy0) * dpr * scale); }
       bmp.close();
     }
   } finally { await send({ type: "restore", scroll: orig }).catch(() => {}); chrome.action.setBadgeText({ tabId: tab.id, text: "" }); }
   let out = cv;
   if (points?.length > 2) {
     out = new OffscreenCanvas(cv.width, cv.height); const o = out.getContext("2d"), k = dpr * scale;
-    o.beginPath(); points.forEach(([px, py], i) => o[i ? "lineTo" : "moveTo"]((px - rect.x) * k, (py - rect.y) * k)); o.closePath(); o.clip(); o.drawImage(cv, 0, 0);
+    // lasso points arrive in document coordinates; in scroller mode convert them to content coordinates first
+    const pts = sc?.mode === "nested" ? points.map(([qx, qy]) => [qx - sc.originX, qy - sc.originY]) : points;
+    o.beginPath(); pts.forEach(([qx, qy], i) => o[i ? "lineTo" : "moveTo"]((qx - capRect.x) * k, (qy - capRect.y) * k)); o.closePath(); o.clip(); o.drawImage(cv, 0, 0);
   }
   const blob = await out.convertToBlob({ type: "image/png" }), id = Date.now();
   let host = ""; try { host = new URL(tab.url).hostname.replace(/^www\./, ""); } catch {}
-  await saveCapture({ id, blob, w: out.width, h: out.height, title: title || tab.title || "", url: tab.url, host, kind, dpr, thumb: await thumbOf(out) });
+  await saveCapture({ id, blob, w: out.width, h: out.height, title: title || tab.title || "", url: tab.url, host, kind, dpr, note: note || undefined, thumb: await thumbOf(out) });
   await chrome.tabs.create({ url: `editor.html?id=${id}`, index: tab.index + 1 });
-  return { ok: true, id };
+  return { ok: true, id, note };
 }
 
 /* ---------- messages ---------- */
