@@ -77,14 +77,37 @@
   .fx-ruler{position:fixed;left:0;right:0;height:46px;margin-top:-23px;pointer-events:none;box-shadow:0 0 0 9999px rgba(10,12,20,.42)}
   .fx-lens{position:fixed;width:220px;height:220px;margin:-110px 0 0 -110px;border-radius:50%;border:3px solid #fff;box-shadow:0 10px 30px rgba(0,0,0,.45);pointer-events:none;background-repeat:no-repeat}
   .fx-keys{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);padding:8px 14px;border-radius:12px;background:rgba(20,22,28,.85);color:#fff;font:700 16px ui-monospace,monospace;pointer-events:none}
-  .prog{position:fixed;left:50%;top:16px;transform:translateX(-50%);padding:10px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font:600 13px system-ui;pointer-events:none}
+  .prog{position:fixed;left:50%;top:16px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;padding:8px 10px 8px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font:600 13px system-ui;pointer-events:auto;box-shadow:0 14px 30px -12px rgba(0,0,0,.5);max-width:88vw}
+  .prog span{flex:1}
+  .prog button{flex:none;border:0;border-radius:8px;background:#fff;color:#14161c;font:700 12.5px system-ui;cursor:pointer;padding:7px 12px}
+  .prog button:hover{background:#e8e8ef}
   @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
   </style><div id="app"></div>`;
   const app = sh.getElementById("app");
   document.documentElement.appendChild(root);
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   function toast(msg, ms = 2600) { let t = sh.querySelector(".toast"); if (!t) { t = el("div", "toast"); t.setAttribute("role", "status"); app.appendChild(t); } t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), ms); }
-  function progress(t) { let p = sh.querySelector(".prog"); if (!t) { p?.remove(); return; } if (!p) { p = el("div", "prog"); app.appendChild(p); } p.textContent = t; }
+  /* 1.5.8: live progress with a Stop button. Shown while a capture is being set
+     up and updated by the background worker during a capture; the bar itself is
+     hidden while screenshots are taken, so it never appears in the image —
+     during a capture, Stop lives in the popup instead (reopen it from the
+     toolbar; it polls the background for progress). */
+  let stopRequested = false;
+  function progress(t) {
+    let p = sh.querySelector(".prog");
+    if (!t) { p?.remove(); return; }
+    if (stopRequested) return; // once Stop is pressed, keep the "Stopping…" text until the stitch finishes
+    if (!p) { p = el("div", "prog"); p.innerHTML = `<span></span><button type="button">Stop</button>`; p.querySelector("button").addEventListener("click", () => requestStop()); app.appendChild(p); }
+    p.querySelector("span").textContent = t;
+  }
+  function requestStop() {
+    if (stopRequested) return;
+    stopRequested = true;
+    send({ type: "stopCapture" }); // the background stitch loop stops after the step it is on
+    let p = sh.querySelector(".prog");
+    if (p) p.querySelector("span").textContent = "Stopping — stitching what was captured so far…";
+    toast("Stopping. What has been captured so far will be saved.");
+  }
   const ICON = {
     cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
@@ -168,10 +191,13 @@
   }
 
   /* ---------- capture (coordinated by the background script) ---------- */
-  async function capture(rect, points, kind, title) {
-    stopAll(true); hideUi(true);
+  async function capture(rect, points, kind, title, alreadyStarted) {
+    if (!alreadyStarted) await send({ type: "captureStarting" }); // 1.5.8: a Stop left over from a previous capture must not cut this one short; the reset happens here, at the action's start — not in the background stitch, which must still see a Stop pressed during setup
+    stopAll(true); hideUi(true); stopRequested = false;
+    progress("Capturing — reopen the Lassolve popup and press Stop to keep what has been captured so far.");
     const r = await send({ type: "captureRect", rect, points, kind, title: title || document.title });
-    hideUi(false); if (r?.error) toast(r.error, 4500); else if (r?.note) toast(r.note, 7000);
+    progress(null); hideUi(false); if (r?.error) toast(r.error, 4500); else if (r?.note) toast(r.note, 7000);
+    return r;
   }
   let hidden = [];
   let capScroller = null, capScrollerPos = null, guardEls = new Set(); // the scroll container being captured, and its ancestors: hideFixed must never hide these
@@ -263,7 +289,7 @@
     guardEls = new Set();
     hideUi(false); if (scroll) scrollTo(scroll.x, scroll.y);
   }
-  function metrics() { const d = document.documentElement, b = document.body; return { vw: d.clientWidth || innerWidth, vh: innerHeight, dpr: devicePixelRatio || 1, sx: scrollX, sy: scrollY, docW: Math.max(d.scrollWidth, b?.scrollWidth || 0, d.clientWidth), docH: Math.max(d.scrollHeight, b?.scrollHeight || 0, d.clientHeight) }; }
+  function metrics() { const d = document.documentElement, b = document.body; const m = { vw: d.clientWidth || innerWidth, vh: innerHeight, dpr: devicePixelRatio || 1, sx: scrollX, sy: scrollY, docW: Math.max(d.scrollWidth, b?.scrollWidth || 0, d.clientWidth), docH: Math.max(d.scrollHeight, b?.scrollHeight || 0, d.clientHeight) }; if (capScroller) { m.scH = capScroller.scrollHeight; m.scW = capScroller.scrollWidth; } return m; } // 1.5.8: scH lets the background re-measure a nested scroller mid-capture, so a growing page extends the capture instead of stopping at the height measured at the start
 
   /* ---------- page effects ---------- */
   const fx = {}; let fxMouse = { x: innerWidth / 2, y: innerHeight / 2 }, lensShot = null;
@@ -550,7 +576,7 @@
   window.__lassolve = {
     select: runSelection, capture, prepare, hideFixed, restore, metrics, toast, setFx, stopFx, fxState: () => Object.keys(fx),
     inspector, eyedropper, palette, openScraper, pickToScrape, openMedia, openHidden, findMedia, tables, repeatedGroups, itemsToTable,
-    progress,
+    progress, requestStop,
   };
   try {
     chrome.runtime.onMessage.addListener((m, _s, reply) => {
