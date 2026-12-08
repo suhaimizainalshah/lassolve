@@ -18,7 +18,23 @@ if (FOR) document.documentElement.classList.add("tabmode");
   else { try { const on = await chrome.tabs.sendMessage(tab.id, { type: "fxState" }); (on || []).forEach(n => $(`[data-fx="${n}"]`)?.setAttribute("aria-pressed", "true")); } catch {} }
   fxSummary();
   recent();
+  /* 1.5.8: live progress with Stop. The popup closes when a tool starts, so the
+     progress lives here for when it is reopened mid-capture (or open as a tab):
+     it polls the background worker, which reports each stitched page. */
+  pollCapture(); setInterval(pollCapture, 600);
 })();
+async function pollCapture() {
+  try {
+    const st = await chrome.runtime.sendMessage({ type: "captureState" });
+    const card = $("#capProg");
+    if (st?.running) { card.hidden = false; $("#capProgText").textContent = st.text || `Captured ${st.step || 0} of ${st.total || "?"} pages so far`; }
+    else card.hidden = true;
+  } catch {}
+}
+$("#stopCapture").addEventListener("click", async () => {
+  $("#capProgText").textContent = "Stopping — stitching what was captured so far…";
+  try { await chrome.runtime.sendMessage({ type: "stopCapture" }); } catch {}
+});
 $$("[data-tool]").forEach(b => b.addEventListener("click", async () => {
   /* In a full tab, Chrome's one-time permission from clicking the toolbar icon doesn't apply, so tools that read or capture the page
      need page access. Ask for it once, with Chrome's own prompt; it can be removed any time in the extension's settings. */

@@ -188,7 +188,7 @@ async function gallery() {
   cap = await get(id); if (!cap) return gallery();
   img = await createImageBitmap(cap.blob); if (cap.edits) { objs = cap.edits.objs || []; crop = cap.edits.crop || null; out = cap.edits.out || null; }
   const d = cap.dpr || 1;
-  $("#info").innerHTML = `<h2>This capture</h2><div><strong>${(cap.title || "Untitled").replace(/</g, "")}</strong></div>${cap.url ? `<a href="${cap.url.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">${cap.url.replace(/</g, "").slice(0, 120)}</a>` : ""}<div style="color:var(--muted)">${img.width} × ${img.height} px${d > 1 ? ` (${Math.round(img.width / d)} × ${Math.round(img.height / d)} on screen)` : ""} · ${new Date(cap.id).toLocaleString()}</div>`;
+  $("#info").innerHTML = `<h2>This capture</h2><div><strong>${(cap.title || "Untitled").replace(/</g, "")}</strong></div>${cap.url ? `<a href="${cap.url.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">${cap.url.replace(/</g, "").slice(0, 120)}</a>` : ""}<div style="color:var(--muted)">${img.width} × ${img.height} px${d > 1 ? ` (${Math.round(img.width / d)} × ${Math.round(img.height / d)} on screen)` : ""} · ${new Date(cap.id).toLocaleString()}</div>${cap.note ? `<div style="color:#c05621;font-size:12.5px;margin-top:6px">${cap.note.replace(/</g, "")}</div>` : ""}`;
   document.title = `Lassolve: ${cap.title || "capture"}`; setTimeout(() => syncCrop(), 0);
   layout(); draw(); library(id); setTool("arrow");
   addEventListener("resize", () => { layout(); draw(); });
