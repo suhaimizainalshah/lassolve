@@ -282,6 +282,7 @@
     return m;
   }
   function hideFixed() { if (hidden.length) return; document.querySelectorAll("body *").forEach(e => { if (guardEls.has(e)) return; const p = getComputedStyle(e).position; if ((p === "fixed" || p === "sticky") && e !== root) { hidden.push([e, e.style.visibility]); e.style.setProperty("visibility", "hidden", "important"); } }); }
+  function showFixed() { hidden.forEach(([e, v]) => (e.style.visibility = v)); hidden = []; } // 1.5.9: undo hideFixed so a re-shot first step matches how it was first captured
   function restore(scroll) {
     hidden.forEach(([e, v]) => (e.style.visibility = v)); hidden = [];
     document.documentElement.classList.remove("__lassolve-cap"); styleTag("capscroll", null);
@@ -289,7 +290,7 @@
     guardEls = new Set();
     hideUi(false); if (scroll) scrollTo(scroll.x, scroll.y);
   }
-  function metrics() { const d = document.documentElement, b = document.body; const m = { vw: d.clientWidth || innerWidth, vh: innerHeight, dpr: devicePixelRatio || 1, sx: scrollX, sy: scrollY, docW: Math.max(d.scrollWidth, b?.scrollWidth || 0, d.clientWidth), docH: Math.max(d.scrollHeight, b?.scrollHeight || 0, d.clientHeight) }; if (capScroller) { m.scH = capScroller.scrollHeight; m.scW = capScroller.scrollWidth; } return m; } // 1.5.8: scH lets the background re-measure a nested scroller mid-capture, so a growing page extends the capture instead of stopping at the height measured at the start
+  function metrics() { const d = document.documentElement, b = document.body; const m = { vw: d.clientWidth || innerWidth, vh: innerHeight, dpr: devicePixelRatio || 1, sx: scrollX, sy: scrollY, docW: Math.max(d.scrollWidth, b?.scrollWidth || 0, d.clientWidth), docH: Math.max(d.scrollHeight, b?.scrollHeight || 0, d.clientHeight), textLen: (b?.innerText || "").trim().length }; if (capScroller) { m.scH = capScroller.scrollHeight; m.scW = capScroller.scrollWidth; } return m; } // 1.5.8: scH lets the background re-measure a nested scroller mid-capture, so a growing page extends the capture instead of stopping at the height measured at the start
 
   /* ---------- page effects ---------- */
   const fx = {}; let fxMouse = { x: innerWidth / 2, y: innerHeight / 2 }, lensShot = null;
@@ -574,7 +575,7 @@
   /* ---------- public API ---------- */
   function stopAll(keepFx) { selecting?.cancel(); inspector(false); if (!keepFx) {} }
   window.__lassolve = {
-    select: runSelection, capture, prepare, hideFixed, restore, metrics, toast, setFx, stopFx, fxState: () => Object.keys(fx),
+    select: runSelection, capture, prepare, hideFixed, showFixed, restore, metrics, toast, setFx, stopFx, fxState: () => Object.keys(fx),
     inspector, eyedropper, palette, openScraper, pickToScrape, openMedia, openHidden, findMedia, tables, repeatedGroups, itemsToTable,
     progress, requestStop,
   };
@@ -596,6 +597,7 @@
         case "fxState": r = L.fxState(); break;
         case "prepare": r = L.prepare(m); break;
         case "hideFixed": L.hideFixed(); r = { ok: true }; break;
+        case "showFixed": L.showFixed(); r = { ok: true }; break;
         case "scrollTo": scrollTo(m.x, m.y); setTimeout(() => reply({ sx: scrollX, sy: scrollY }), m.wait || 120); return true;
         case "scrollScroller": { // 1.5.7: drive a nested scroll container; read back the position it actually reached
           const el = capScroller || document.querySelector("[data-lassolve-scroller]");

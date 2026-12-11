@@ -47,6 +47,13 @@ async function captureRect(tab, rect, points, kind, title) {
   const send = m => chrome.tabs.sendMessage(tab.id, m), m = await send({ type: "prepare", rect }), dpr = m.dpr;
   const sc = m.scroller || null, note0 = m.note || null;
   let note = note0;
+  /* 1.5.9: a page can be tall from the start yet still empty — lists render
+     into a tall layout seconds later, so every step shoots blank background
+     and the stitch is a long empty page. Height alone cannot detect that;
+     text can. Track the page's text length from prepare through the tail:
+     if it grows while capturing, the content was still arriving, and the
+     steps shot early must be re-shot once it settles. */
+  let text0 = m.textLen ?? null, prevText = text0, textGrew = false, textChanged = false;
   let stopped = false, capturedSteps = 0, capturedH = 0; // capturedH: document px below capRect.y actually drawn
   /* 1.5.7: two scroll planes. The window plane (the old behaviour) scrolls the window and crops
      from the viewport. The scroller plane scrolls a NESTED container (a viewer overlay's
@@ -89,6 +96,11 @@ async function captureRect(tab, rect, points, kind, title) {
       if (!extendable || capReached || stopCapture.requested) return false;
       const nm = await send({ type: "metrics" }).catch(() => null);
       if (!nm) return false;
+      if (nm.textLen != null) { // 1.5.9: content still arriving?
+        textChanged = prevText != null && nm.textLen !== prevText;
+        if (text0 != null && nm.textLen > text0 + 50) textGrew = true;
+        prevText = nm.textLen;
+      }
       // window plane: document height; nested plane: the scroller's scrollHeight (metrics carries scH while a scroller is active)
       const fullH = sc?.mode === "nested" && nm.scH != null ? nm.scH : nm.docH;
       const newH = Math.max(0, fullH - capRect.y);
@@ -115,17 +127,17 @@ async function captureRect(tab, rect, points, kind, title) {
       report(capturedSteps, steps.length, `The page grew while capturing — now ${Math.round(capRect.h)}px tall, ${steps.length} pages — press Stop in the popup to keep what you have`);
       return true;
     };
-    const runStep = async i => {
-      if (i > 0 && stopCapture.requested) { stopped = true; return "stop"; } // Stop halts after the step already captured, never mid-shot
+    const runStep = async (i, reshoot = false) => {
+      if (i > 0 && stopCapture.requested) { if (!reshoot) stopped = true; return "stop"; } // Stop halts after the step already captured, never mid-shot
       let pos = { sx: plane.startX, sy: plane.startY, boxLeft: sc?.boxLeft, boxTop: sc?.boxTop };
       if (!fits) { const r = await plane.scroll(steps[i][0], steps[i][1]); pos = { sx: r.sx, sy: r.sy, boxLeft: r.boxLeft, boxTop: r.boxTop }; if (i > 0) await send({ type: "hideFixed" }); }
-      report(i + 1, steps.length, `Captured ${i + 1} of ${steps.length} pages so far — press Stop in the Lassolve popup to keep what you have`);
+      report(i + 1, steps.length, reshoot ? `The page finished loading while capturing — re-shooting page ${i + 1} of ${steps.length} so nothing is blank` : `Captured ${i + 1} of ${steps.length} pages so far — press Stop in the Lassolve popup to keep what you have`);
       const bmp = await shot(tab.windowId);
       const vx0 = Math.max(capRect.x, pos.sx), vy0 = Math.max(capRect.y, pos.sy), vx1 = Math.min(capRect.x + capRect.w, pos.sx + plane.vpW), vy1 = Math.min(capRect.y + capRect.h, pos.sy + plane.vpH);
       if (vx1 > vx0 && vy1 > vy0) { const s0 = plane.screen(pos, vx0, vy0); x.drawImage(bmp, s0.x * dpr, s0.y * dpr, (vx1 - vx0) * dpr, (vy1 - vy0) * dpr, (vx0 - capRect.x) * dpr * scale, (vy0 - capRect.y) * dpr * scale, (vx1 - vx0) * dpr * scale, (vy1 - vy0) * dpr * scale); capturedH = Math.max(capturedH, vy1 - capRect.y); }
       bmp.close();
-      capturedSteps++;
-      if (stopCapture.requested || (i === 0 && stopBeforeStart)) { stopped = true; return "stop"; } // one step is always finished cleanly, so the stitch stays valid — and a Stop pressed before the stitch started still halts after the first page, so there is something to save
+      if (!reshoot) capturedSteps++;
+      if (stopCapture.requested || (i === 0 && stopBeforeStart)) { if (!reshoot) stopped = true; return "stop"; } // one step is always finished cleanly, so the stitch stays valid — and a Stop pressed before the stitch started still halts after the first page, so there is something to save
       return "ok";
     };
     for (let i = 0; i < steps.length; i++) {
@@ -149,8 +161,19 @@ async function captureRect(tab, rect, points, kind, title) {
           stable = 0;
           for (let i = before; i < steps.length; i++) { if ((await runStep(i)) === "stop") break; await measureAndExtend(); }
           if (stopped) break;
-        } else stable++;
+        } else if (textChanged) stable = 0; // 1.5.9: height settled but text still arriving — not stable yet
+        else stable++;
       }
+    }
+    /* 1.5.9: the page's text grew while capturing, so early steps may hold
+       blank background where content has since landed. Re-shoot every step
+       once, now that height and text have settled. Bounded to 20 steps so a
+       huge capture does not double its runtime; Stop during the re-shoot
+       keeps the original stitch. Fixed/sticky elements are shown again for
+       the first step, as they were when it was first shot. */
+    if (extendable && textGrew && !stopped && steps.length <= 20) {
+      await send({ type: "showFixed" }).catch(() => {});
+      for (let i = 0; i < steps.length; i++) if ((await runStep(i, true)) === "stop") break;
     }
     if (stopped) note = (note ? note + " " : "") + `Stopped early by you — this is the first ${capturedSteps} page${capturedSteps === 1 ? "" : "s"} only, not the full page.`;
   } finally { await send({ type: "restore", scroll: orig }).catch(() => {}); chrome.action.setBadgeText({ tabId: tab.id, text: "" }); stopCapture.requested = false; // belt and braces: a Stop from this capture must not leak into the next one (the "captureStarting" reset at the next action's start is the main guard)
