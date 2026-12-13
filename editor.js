@@ -2,6 +2,7 @@
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const COLORS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7", "#111827", "#ffffff"];
 let out = null, cropAspect = null, cap = null, img = null, objs = [], crop = null, hist = [], fut = [], tool = "arrow", color = COLORS[0], drag = null, view = 1;
+let present = { on: false, bg: "gradient", pad: 48, radius: 12, shadow: true }; // 1.6.0: Cap-style presentation frame
 const cv = $("#cv"), ctx = cv.getContext("2d");
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 2200); }
 const db = () => new Promise((res, rej) => { const r = indexedDB.open("lassoft", 1) /* internal name kept, so captures saved before the rename to Lassolve stay */; r.onupgradeneeded = () => r.result.createObjectStore("caps", { keyPath: "id" }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -15,21 +16,38 @@ $("#colors").innerHTML = COLORS.map((c, i) => `<button class="sw" data-c="${c}" 
 $("#colors").onclick = e => { const b = e.target.closest("[data-c]"); if (!b) return; color = b.dataset.c; $$("#colors .sw").forEach(x => x.setAttribute("aria-pressed", x === b)); };
 function setTool(t) { const was = tool; tool = t; if ((was === "crop") !== (t === "crop") && img) { layout(); draw(); syncCrop(); } $$("#tools .tb").forEach(b => b.setAttribute("aria-pressed", b.dataset.t === t)); cv.style.cursor = t === "text" ? "text" : "crosshair"; }
 $("#tools").onclick = e => { const b = e.target.closest("[data-t]"); if (b) setTool(b.dataset.t); };
-const snap = () => JSON.stringify({ objs, crop, out });
+const snap = () => JSON.stringify({ objs, crop, out, present });
 function commit() { hist.push(snap()); if (hist.length > 60) hist.shift(); fut = []; sync(); }
 function sync() { $("#undo").disabled = !hist.length; $("#redo").disabled = !fut.length; }
-function undo() { if (!hist.length) return; fut.push(snap()); ({ objs, crop, out = null } = JSON.parse(hist.pop())); sync(); layout(); draw(); syncCrop(); }
-function redo() { if (!fut.length) return; hist.push(snap()); ({ objs, crop, out = null } = JSON.parse(fut.pop())); sync(); layout(); draw(); syncCrop(); }
+function undo() { if (!hist.length) return; fut.push(snap()); ({ objs, crop, out = null, present = { on: false, bg: "gradient", pad: 48, radius: 12, shadow: true } } = JSON.parse(hist.pop())); sync(); layout(); draw(); syncCrop(); syncPresent(); }
+function redo() { if (!fut.length) return; hist.push(snap()); ({ objs, crop, out = null, present = { on: false, bg: "gradient", pad: 48, radius: 12, shadow: true } } = JSON.parse(fut.pop())); sync(); layout(); draw(); syncCrop(); syncPresent(); }
 $("#undo").onclick = undo; $("#redo").onclick = redo;
 
 /* ---------- drawing ---------- */
 const full = () => ({ x: 0, y: 0, w: img.width, h: img.height });
 const area = () => (tool === "crop" ? full() : crop || full());
+/* 1.6.0 presentation frame (Cap's Screenshot Mode, adapted): the capture
+   sits on a background with padding, rounded corners and a soft shadow.
+   presentDims works in image pixels; composePresent draws a rendered base
+   canvas onto the framed canvas at any scale. */
+function presentDims(w, h) { if (!present.on) return { w, h, pad: 0 }; const pad = Math.max(0, present.pad || 0); return { w: w + pad * 2, h: h + pad * 2, pad }; }
+function presentBg(x, w, h) {
+  if (present.bg === "white") return "#ffffff";
+  if (present.bg === "soft") return "#eef0f6";
+  if (present.bg === "dark") return "#14161c";
+  const g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, "#14532d"); g.addColorStop(.55, "#166534"); g.addColorStop(1, "#b45309"); return g;
+}
+function composePresent(target, base, k) {
+  const x = target.getContext("2d"), pad = (present.pad || 0) * k, r = Math.min((present.radius || 0) * k, base.width / 2, base.height / 2);
+  x.save(); x.fillStyle = presentBg(x, target.width, target.height); x.fillRect(0, 0, target.width, target.height);
+  if (present.shadow) { x.shadowColor = "rgba(0,0,0,.35)"; x.shadowBlur = Math.max(6, 24 * k); x.shadowOffsetY = Math.max(2, 8 * k); x.fillStyle = "#000"; x.beginPath(); x.roundRect(pad, pad, base.width, base.height, r); x.fill(); x.shadowColor = "transparent"; }
+  x.beginPath(); x.roundRect(pad, pad, base.width, base.height, r); x.clip(); x.drawImage(base, pad, pad); x.restore();
+}
 function layout() {
-  const a = area(), st = $("#stage"), maxW = st.clientWidth - 48, maxH = st.clientHeight - 48;
+  const a = area(), pd = presentDims(a.w, a.h), st = $("#stage"), maxW = st.clientWidth - 48, maxH = st.clientHeight - 48;
   const dpr0 = cap?.dpr || 1, natural = 1 / dpr0;
-  view = Math.min(natural, maxW / a.w); if (a.h / a.w < 2) view = Math.min(view, maxH / a.h); view = Math.max(view, Math.min(natural, 280 / a.w));
-  const dpr = devicePixelRatio || 1; cv.width = Math.round(a.w * view * dpr); cv.height = Math.round(a.h * view * dpr); cv.style.width = a.w * view + "px"; cv.style.height = a.h * view + "px";
+  view = Math.min(natural, maxW / pd.w); if (pd.h / pd.w < 2) view = Math.min(view, maxH / pd.h); view = Math.max(view, Math.min(natural, 280 / pd.w));
+  const dpr = devicePixelRatio || 1; cv.width = Math.round(pd.w * view * dpr); cv.height = Math.round(pd.h * view * dpr); cv.style.width = pd.w * view + "px"; cv.style.height = pd.h * view + "px";
 }
 function render(c, k, a, preview) {
   const x = c.getContext("2d"); x.save(); x.scale(k, k); x.translate(-a.x, -a.y); x.drawImage(img, 0, 0);
@@ -48,14 +66,20 @@ function paint(x, o) {
   if (o.t === "text") { const size = o.size || 22; x.font = `700 ${size}px system-ui, sans-serif`; x.textBaseline = "top"; x.lineWidth = size / 6; x.strokeStyle = o.c === "#ffffff" ? "rgba(0,0,0,.6)" : "rgba(255,255,255,.9)"; o.text.split("\n").forEach((l, i) => { x.strokeText(l, o.x, o.y + i * size * 1.2); x.fillText(l, o.x, o.y + i * size * 1.2); }); }
   if (o.t === "num") { const r = 15 + o.w; x.beginPath(); x.arc(o.x, o.y, r, 0, Math.PI * 2); x.fill(); x.fillStyle = o.c === "#ffffff" ? "#111" : "#fff"; x.font = `800 ${r * 1.1}px system-ui`; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(String(o.n), o.x, o.y + 1); }
   if (o.t === "blur") { const rx = Math.min(o.x, o.x + o.w), ry = Math.min(o.y, o.y + o.h), rw = Math.abs(o.w), rh = Math.abs(o.h); if (rw > 2 && rh > 2) { const b = Math.max(6, Math.round(Math.min(rw, rh) / 8)), t = new OffscreenCanvas(Math.max(1, Math.ceil(rw / b)), Math.max(1, Math.ceil(rh / b))); t.getContext("2d").drawImage(img, rx, ry, rw, rh, 0, 0, t.width, t.height); x.imageSmoothingEnabled = false; x.drawImage(t, rx, ry, rw, rh); } }
+  if (o.t === "blackout") { const rx = Math.min(o.x, o.x + o.w), ry = Math.min(o.y, o.y + o.h), rw = Math.abs(o.w), rh = Math.abs(o.h); x.fillStyle = "#0b0d10"; x.fillRect(rx, ry, rw, rh); }
   if (o.t === "crop") { x.setLineDash([8, 6]); x.lineWidth = 2; x.strokeStyle = "#fff"; x.fillStyle = "rgba(0,0,0,.45)"; const W = img.width, H = img.height, rx = Math.min(o.x, o.x + o.w), ry = Math.min(o.y, o.y + o.h), rw = Math.abs(o.w), rh = Math.abs(o.h); x.beginPath(); x.rect(0, 0, W, H); x.rect(rx, ry, rw, rh); x.fill("evenodd"); x.strokeRect(rx, ry, rw, rh); x.setLineDash([]);
     // live size, inside the top-left corner so it is never cut off
     const u = (devicePixelRatio || 1) / x.getTransform().a, fs = 13 * u, label = `${Math.round(rw)} × ${Math.round(rh)} px${out ? `  →  ${out.w} × ${out.h}` : ""}`; x.font = `700 ${fs}px system-ui, sans-serif`; const tw = x.measureText(label).width, pad = 6 * u, bx = rx + pad, by = rh > fs * 3 ? ry + pad : Math.max(0, ry - fs - pad * 3);
     x.fillStyle = "rgba(10,12,14,.82)"; x.beginPath(); x.roundRect(bx, by, tw + pad * 2, fs + pad * 1.6, 5 * u); x.fill(); x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(label, bx + pad, by + (fs + pad * 1.6) / 2); }
   x.restore();
 }
-function draw(preview) { const a = area(); render(cv, cv.width / a.w, a, preview || (tool === "crop" && crop ? { t: "crop", ...crop } : null)); }
-const pt = e => { const r = cv.getBoundingClientRect(), a = area(); return [a.x + (e.clientX - r.left) / r.width * a.w, a.y + (e.clientY - r.top) / r.height * a.h]; };
+function draw(preview) {
+  const a = area(), pv = preview || (tool === "crop" && crop ? { t: "crop", ...crop } : null);
+  if (!present.on) return render(cv, cv.width / a.w, a, pv);
+  const pd = presentDims(a.w, a.h), k = cv.width / pd.w, base = document.createElement("canvas");
+  base.width = Math.max(1, Math.round(a.w * k)); base.height = Math.max(1, Math.round(a.h * k)); render(base, k, a, pv); composePresent(cv, base, k);
+}
+const pt = e => { const r = cv.getBoundingClientRect(), a = area(), pd = presentDims(a.w, a.h); return [a.x + ((e.clientX - r.left) / r.width * pd.w - pd.pad), a.y + ((e.clientY - r.top) / r.height * pd.h - pd.pad)]; };
 cv.addEventListener("pointerdown", e => {
   if (!img) return; const [x, y] = pt(e), w = +$("#width").value;
   if (tool === "text") { e.preventDefault(); return textAt(e, x, y); }
@@ -73,7 +97,7 @@ cv.addEventListener("pointermove", e => {
 });
 cv.addEventListener("pointerup", () => {
   if (!drag) return; const o = drag.o; drag = null;
-  if ((o.t === "rect" || o.t === "ellipse" || o.t === "blur" || o.t === "crop") && (Math.abs(o.w) < 4 || Math.abs(o.h) < 4)) return draw();
+  if ((o.t === "rect" || o.t === "ellipse" || o.t === "blur" || o.t === "blackout" || o.t === "crop") && (Math.abs(o.w) < 4 || Math.abs(o.h) < 4)) return draw();
   if (o.t === "arrow" && Math.hypot(o.x2 - o.x1, o.y2 - o.y1) < 6) return draw();
   commit();
   if (o.t === "crop") { crop = { x: Math.max(0, Math.min(o.x, o.x + o.w)), y: Math.max(0, Math.min(o.y, o.y + o.h)), w: Math.abs(o.w), h: Math.abs(o.h) }; crop.w = Math.min(crop.w, img.width - crop.x); crop.h = Math.min(crop.h, img.height - crop.y); roundCrop(); syncCrop(); draw(); toast(out ? `Crop set. The download will be exactly ${out.w} × ${out.h} px.` : `Crop set: ${Math.round(crop.w)} × ${Math.round(crop.h)} px. Choose another tool to see it.`); return; toast("Cropped. Undo to restore."); }
@@ -135,7 +159,13 @@ async function pdfPagesA4(canvas) {
 }
 
 /* ---------- export ---------- */
-function exportCanvas() { const a = crop || full(), c = document.createElement("canvas"); if (out) { c.width = out.w; c.height = out.h; render(c, out.w / a.w, a); } else { c.width = Math.round(a.w); c.height = Math.round(a.h); render(c, 1, a); } return c; }
+function exportCanvas() {
+  const a = crop || full(), base = document.createElement("canvas");
+  if (out) { base.width = out.w; base.height = out.h; render(base, out.w / a.w, a); } else { base.width = Math.round(a.w); base.height = Math.round(a.h); render(base, 1, a); }
+  if (!present.on) return base;
+  const k = base.width / a.w, pd = presentDims(a.w, a.h), c = document.createElement("canvas");
+  c.width = Math.round(pd.w * k); c.height = Math.round(pd.h * k); composePresent(c, base, k); return c;
+}
 async function finalBlob() {
   const c = exportCanvas();
   const fmt = $("#fmt").value;
@@ -153,7 +183,7 @@ async function save() {
 try { const f = localStorage.getItem("lassoft-fmt" /* internal setting name kept */); if (f && [...$("#fmt").options].some(o => o.value === f)) $("#fmt").value = f; } catch {}
 async function copy() { try { const c = exportCanvas(); const b = await new Promise(r => c.toBlob(r, "image/png")); await navigator.clipboard.write([new ClipboardItem({ "image/png": b })]); toast("Copied. Paste it anywhere."); } catch { toast("Couldn’t copy. Try Download instead."); } }
 $("#save").onclick = save; $("#copy").onclick = copy;
-async function persist() { if (!cap) return; cap.edits = { objs, crop, out }; await put(cap); }
+async function persist() { if (!cap) return; cap.edits = { objs, crop, out, present }; await put(cap); }
 
 /* ---------- library ---------- */
 async function library(currentId) {
@@ -186,7 +216,7 @@ async function gallery() {
   const id = +new URLSearchParams(location.search).get("id");
   if (!id) return gallery();
   cap = await get(id); if (!cap) return gallery();
-  img = await createImageBitmap(cap.blob); if (cap.edits) { objs = cap.edits.objs || []; crop = cap.edits.crop || null; out = cap.edits.out || null; }
+  img = await createImageBitmap(cap.blob); if (cap.edits) { objs = cap.edits.objs || []; crop = cap.edits.crop || null; out = cap.edits.out || null; if (cap.edits.present) present = { ...present, ...cap.edits.present }; } syncPresent();
   const d = cap.dpr || 1;
   $("#info").innerHTML = `<h2>This capture</h2><div><strong>${(cap.title || "Untitled").replace(/</g, "")}</strong></div>${cap.url ? `<a href="${cap.url.replace(/"/g, "&quot;")}" target="_blank" rel="noopener">${cap.url.replace(/</g, "").slice(0, 120)}</a>` : ""}<div style="color:var(--muted)">${img.width} × ${img.height} px${d > 1 ? ` (${Math.round(img.width / d)} × ${Math.round(img.height / d)} on screen)` : ""} · ${new Date(cap.id).toLocaleString()}</div>${cap.note ? `<div style="color:#c05621;font-size:12.5px;margin-top:6px">${cap.note.replace(/</g, "")}</div>` : ""}`;
   document.title = `Lassolve: ${cap.title || "capture"}`; setTimeout(() => syncCrop(), 0);
@@ -205,7 +235,7 @@ addEventListener("keydown", e => {
   }
   if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; } if (mod && k === "y") { e.preventDefault(); redo(); return; }
   if (mod && k === "s") { e.preventDefault(); save(); return; } if (mod && k === "c") { e.preventDefault(); copy(); return; }
-  const map = { a: "arrow", r: "rect", o: "ellipse", p: "pen", h: "hl", t: "text", n: "num", b: "blur", c: "crop" }; if (!mod && map[k]) setTool(map[k]);
+  const map = { a: "arrow", r: "rect", o: "ellipse", p: "pen", h: "hl", t: "text", n: "num", b: "blur", x: "blackout", c: "crop" }; if (!mod && map[k]) setTool(map[k]);
   if (k === "escape" && drag) { drag = null; draw(); }
 });
 
@@ -237,6 +267,44 @@ $("#csPresets").onclick = e => { const b = e.target.closest("[data-pw]"); if (b)
 $("#csUse").onclick = () => { const w = Math.round(+$("#csOW").value), h = Math.round(+$("#csOH").value); if (!(w >= 16 && h >= 16 && w <= 10000 && h <= 10000)) return toast("Type a width and height between 16 and 10,000 pixels."); cropToSize(w, h); };
 $("#csAspect").onclick = e => { const b = e.target.closest("[data-a]"); if (!b) return; cropAspect = b.dataset.a === "free" ? null : +b.dataset.a; out = null; setTool("crop"); syncCrop(); toast(cropAspect ? "Draw a box: it keeps this shape." : "Draw any box shape."); };
 $("#csClear").onclick = () => { commit(); crop = null; out = null; cropAspect = null; layout(); draw(); syncCrop(); persist(); toast("Crop removed"); };
+
+/* ---------- Present panel, evidence record, page text (1.6.0) ---------- */
+function syncPresent() {
+  $("#prOn").textContent = present.on ? "Frame: on" : "Frame: off"; $("#prOn").setAttribute("aria-pressed", present.on);
+  $$("#prBg .chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.bg === present.bg));
+  if (document.activeElement !== $("#prPad")) $("#prPad").value = present.pad;
+  if (document.activeElement !== $("#prRadius")) $("#prRadius").value = present.radius;
+  $("#prShadow").textContent = present.shadow ? "Shadow: on" : "Shadow: off"; $("#prShadow").setAttribute("aria-pressed", present.shadow);
+  if (cap?.text) $("#txtBtn").hidden = false;
+  if (cap?.meta) $("#evNow").textContent = `Captured in ${cap.meta.mode} mode, ${cap.meta.steps} of ${cap.meta.totalSteps} pages${cap.meta.reshot ? ", with late-render re-shoots" : ""}. The evidence file adds a SHA-256 fingerprint of the exported image.`;
+}
+function presentChanged() { layout(); draw(); persist(); }
+$("#prOn").onclick = () => { commit(); present.on = !present.on; syncPresent(); presentChanged(); };
+$("#prBg").onclick = e => { const b = e.target.closest("[data-bg]"); if (!b) return; commit(); present.bg = b.dataset.bg; present.on = true; syncPresent(); presentChanged(); };
+$("#prPad").addEventListener("change", () => { commit(); present.pad = Math.max(0, Math.min(400, Math.round(+$("#prPad").value || 0))); syncPresent(); presentChanged(); });
+$("#prRadius").addEventListener("change", () => { commit(); present.radius = Math.max(0, Math.min(80, Math.round(+$("#prRadius").value || 0))); syncPresent(); presentChanged(); });
+$("#prShadow").onclick = () => { commit(); present.shadow = !present.shadow; syncPresent(); presentChanged(); };
+async function sha256Hex(buf) { const h = await crypto.subtle.digest("SHA-256", buf); return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join(""); }
+$("#evBtn").onclick = async () => {
+  if (!cap || !img) return;
+  const c = exportCanvas(), b = await new Promise(r => c.toBlob(r, "image/png"));
+  const rec = {
+    tool: "Lassolve", version: chrome.runtime.getManifest().version, ruleset: "capture-evidence@1",
+    capturedAt: new Date(cap.id).toISOString(), exportedAt: new Date().toISOString(),
+    page: { title: cap.title || "", url: cap.url || "", host: cap.host || "" },
+    capture: { kind: cap.kind || "", mode: cap.meta?.mode || "careful (pre-1.6.0 record)", steps: cap.meta?.steps ?? null, totalSteps: cap.meta?.totalSteps ?? null, textGrewWhileCapturing: cap.meta?.textGrew ?? null, reshotLateRender: cap.meta?.reshot ?? null, stoppedEarly: cap.meta?.stopped ?? null, note: cap.note || null },
+    image: { width: c.width, height: c.height, sourceWidth: img.width, sourceHeight: img.height, devicePixelRatio: cap.dpr || 1, crop: crop || null, exactSize: out || null, presentation: present.on ? present : null, annotations: objs.length, sha256Png: await sha256Hex(await b.arrayBuffer()) },
+    limits: "The fingerprint covers this exported PNG exactly. It proves the file has not changed since export; it does not prove the page itself was genuine. Annotations, crop and presentation are edits made in Lassolve after capture.",
+  };
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(rec, null, 2)], { type: "application/json" })); a.download = `${cap.host || "capture"}-${new Date(cap.id).toISOString().slice(0, 19).replace(/[:T]/g, "-")}-evidence.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast("Evidence JSON saved");
+};
+$("#txtBtn").onclick = () => {
+  if (!cap?.text) return;
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`Title: ${cap.title || ""}\nURL: ${cap.url || ""}\nCaptured: ${new Date(cap.id).toISOString()}\n\n${cap.text}`], { type: "text/plain" })); a.download = `${cap.host || "capture"}-${new Date(cap.id).toISOString().slice(0, 10)}-page-text.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast("Page text saved");
+};
+
 // Mark for feedback: hand the finished image to the marking page through this extension's own database
 document.getElementById("markBtn").onclick = async () => { const blob = await finalBlob(), fr = new FileReader();
   fr.onload = () => { const q = indexedDB.open("lassolve-mark", 1); q.onupgradeneeded = () => q.result.createObjectStore("kv");

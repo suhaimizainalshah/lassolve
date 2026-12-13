@@ -12,6 +12,14 @@
 - After selecting an area, lasso or element you can also **copy its text**, **find the media inside it**, or **scrape similar items**.
 - **Slides to PDF or PowerPoint (1.5.2):** for a Google Slides presentation published to the web (its address has `/presentation/d/e/…/pub`), where Google offers no download. Lassolve goes to the first slide, captures each slide as it appears, and stops when the slides stop changing; then it builds a **PDF**, a **PowerPoint (.pptx)** file, or both, on your computer. Each slide becomes a picture, so text isn’t editable. Keep the tab in front while it works, and use it only for decks you have the right to copy.
 
+### New in 1.6.0 (Cap-inspired)
+
+- **Present your capture.** The editor's Present panel puts the capture on a background (green gold, white, soft grey or dark) with padding, rounded corners and a soft shadow, ready to share in a deck or post. It applies to Copy, Download and PDF, and is remembered per capture.
+- **Black out, not just blur.** A new Black out tool (X) covers a region completely, for names, avatars and private details that pixelation might still hint at. Blur stays for softer hiding.
+- **Evidence record.** Every full-page capture now records how it was taken: mode, pages stitched, whether late-loading content was re-shot, and whether it was stopped early. *Download evidence JSON* exports that record with a SHA-256 fingerprint of the exported PNG, so a shared capture can be checked against the file later. The fingerprint proves the file has not changed since export; it does not prove the page itself was genuine.
+- **Searchable page text.** The page's visible text is saved with each capture (in this browser only, like the image) and can be downloaded as a text file, so screenshots become searchable evidence. The text is refreshed while a full-page capture runs, so late-loading content is included.
+- **Quick and Careful full-page modes.** Careful (the default) waits for late-loading content and re-shoots blank parts. Quick skips the settle wait for speed, and warns on the capture when the page was still loading, so you know when to re-capture in Careful mode.
+
 ### Fixes in 1.5.8
 
 - **Stop a capture part-way.** During a full-page capture (including one through a nested scroll container), the popup shows live progress ("Captured 3 of 8 pages so far") with a **Stop** button. Pressing it stitches and saves what has been captured so far, as a valid image, with a note saying it was stopped early — instead of carrying on to the bottom or to the size limits. While a capture is being set up, an on-page bar shows the same Stop button; a Stop pressed then still counts.

@@ -35,6 +35,19 @@ $("#stopCapture").addEventListener("click", async () => {
   $("#capProgText").textContent = "Stopping — stitching what was captured so far…";
   try { await chrome.runtime.sendMessage({ type: "stopCapture" }); } catch {}
 });
+/* 1.6.0: full-page capture mode. Careful waits for late-loading content and
+   re-shoots blank parts; Quick skips the settle tail for speed. */
+function setModeUi(mode) {
+  const careful = mode !== "quick";
+  $("#modeCareful").setAttribute("aria-pressed", careful);
+  $("#modeQuick").setAttribute("aria-pressed", !careful);
+  $("#modeCareful").style.background = careful ? "var(--card)" : "";
+  $("#modeQuick").style.background = careful ? "" : "var(--card)";
+  $("#modeNote").textContent = careful ? "Waits for late-loading content and re-shoots blank parts." : "Faster. A page still loading may be captured mid-render.";
+}
+try { chrome.storage.local.get("lassolveCaptureMode").then(v => setModeUi(v?.lassolveCaptureMode)).catch(() => setModeUi("careful")); } catch { setModeUi("careful"); }
+$("#modeCareful").addEventListener("click", async () => { try { await chrome.storage.local.set({ lassolveCaptureMode: "careful" }); } catch {} setModeUi("careful"); });
+$("#modeQuick").addEventListener("click", async () => { try { await chrome.storage.local.set({ lassolveCaptureMode: "quick" }); } catch {} setModeUi("quick"); });
 $$("[data-tool]").forEach(b => b.addEventListener("click", async () => {
   /* In a full tab, Chrome's one-time permission from clicking the toolbar icon doesn't apply, so tools that read or capture the page
      need page access. Ask for it once, with Chrome's own prompt; it can be removed any time in the extension's settings. */

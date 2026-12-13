@@ -37,9 +37,16 @@ async function shot(windowId) {
   return createImageBitmap(await (await fetch(url)).blob());
 }
 async function captureRect(tab, rect, points, kind, title) {
+  /* 1.6.0: two capture modes (Cap's Instant/Studio split, adapted).
+     Careful (default): full settle tail, growth extension and late-render
+     re-shoots. Quick: shorter scroll waits, no tail, no re-shoots — faster,
+     but a page still loading may be captured mid-render; the capture note
+     says so when that happens. */
+  const capMode = (await chrome.storage.local.get("lassolveCaptureMode").catch(() => ({})))?.lassolveCaptureMode === "quick" ? "quick" : "careful";
+  const scrollWait = capMode === "quick" ? 80 : 200;
   const stopBeforeStart = stopCapture.requested; // 1.5.8: a Stop pressed while the capture was being set up still counts — it must not be silently discarded when the stitch starts. The flag is cleared by the "captureStarting" message at the action's start, and in the finally below, never here.
   captureState = { running: true, step: 0, total: 0, kind, tabId: tab.id, text: "Starting capture…" };
-  const report = (step, total, text) => {
+  const report = (step, total, text) => { totalSteps = Math.max(totalSteps, total || 0);
     captureState = { running: true, step, total, kind, tabId: tab.id, text };
     chrome.tabs.sendMessage(tab.id, { type: "progress", text }).catch(() => {});
     chrome.action.setBadgeText({ tabId: tab.id, text: total > 1 ? `${step}/${total}` : "" });
@@ -53,8 +60,8 @@ async function captureRect(tab, rect, points, kind, title) {
      text can. Track the page's text length from prepare through the tail:
      if it grows while capturing, the content was still arriving, and the
      steps shot early must be re-shot once it settles. */
-  let text0 = m.textLen ?? null, prevText = text0, textGrew = false, textChanged = false;
-  let stopped = false, capturedSteps = 0, capturedH = 0; // capturedH: document px below capRect.y actually drawn
+  let text0 = m.textLen ?? null, prevText = text0, textGrew = false, textChanged = false, pageText = m.pageText || null;
+  let stopped = false, capturedSteps = 0, capturedH = 0, totalSteps = 0; // capturedH: document px below capRect.y actually drawn
   /* 1.5.7: two scroll planes. The window plane (the old behaviour) scrolls the window and crops
      from the viewport. The scroller plane scrolls a NESTED container (a viewer overlay's
      scroller) and crops from that container's on-screen box instead: the window never moves,
@@ -62,14 +69,14 @@ async function captureRect(tab, rect, points, kind, title) {
   let capRect = { x: Math.max(0, rect.x), y: Math.max(0, rect.y), w: Math.min(rect.w, m.docW - Math.max(0, rect.x)), h: Math.min(rect.h, m.docH - Math.max(0, rect.y)) };
   let plane = {
     vpW: m.vw, vpH: m.vh, startX: m.sx, startY: m.sy,
-    scroll: async (x, y) => send({ type: "scrollTo", x, y, wait: 200 }),
+    scroll: async (x, y) => send({ type: "scrollTo", x, y, wait: scrollWait }),
     screen: (pos, cx, cy) => ({ x: cx - pos.sx, y: cy - pos.sy }),
   };
   if (sc && sc.mode === "nested") {
     capRect = { x: sc.rect.x, y: sc.rect.y, w: sc.rect.w, h: sc.rect.h };
     plane = {
       vpW: sc.clientW, vpH: sc.clientH, startX: sc.startX, startY: sc.startY,
-      scroll: async (x, y) => { const r = await send({ type: "scrollScroller", x, y, wait: 200 }); if (!r || r.ok === false) throw new Error(r?.error || "The scroll container disappeared during capture"); return { sx: r.sx, sy: r.sy, boxLeft: r.boxLeft, boxTop: r.boxTop }; },
+      scroll: async (x, y) => { const r = await send({ type: "scrollScroller", x, y, wait: scrollWait }); if (!r || r.ok === false) throw new Error(r?.error || "The scroll container disappeared during capture"); return { sx: r.sx, sy: r.sy, boxLeft: r.boxLeft, boxTop: r.boxTop }; },
       screen: (pos, cx, cy) => ({ x: (pos.boxLeft ?? sc.boxLeft) + cx - pos.sx, y: (pos.boxTop ?? sc.boxTop) + cy - pos.sy }),
     };
   } else if (sc && sc.mode === "overlay-visible") {
@@ -82,7 +89,7 @@ async function captureRect(tab, rect, points, kind, title) {
   try {
     await wait(60);
     let fits = capRect.x >= plane.startX && capRect.y >= plane.startY && capRect.x + capRect.w <= plane.startX + plane.vpW + 1 && capRect.y + capRect.h <= plane.startY + plane.vpH + 1;
-    const steps = []; if (fits) steps.push([plane.startX, plane.startY]); else for (let y = capRect.y; y < capRect.y + capRect.h; y += plane.vpH) for (let xx = capRect.x; xx < capRect.x + capRect.w; xx += plane.vpW) steps.push([xx, y]);
+    const steps = []; totalSteps = 0; if (fits) steps.push([plane.startX, plane.startY]); else for (let y = capRect.y; y < capRect.y + capRect.h; y += plane.vpH) for (let xx = capRect.x; xx < capRect.x + capRect.w; xx += plane.vpW) steps.push([xx, y]);
     /* 1.5.8 (extend): the total height was measured once at prepare, so a page
        that keeps loading only captured what had loaded by then. After each step,
        re-measure the document (or the nested scroller) and, if it grew, extend
@@ -96,6 +103,7 @@ async function captureRect(tab, rect, points, kind, title) {
       if (!extendable || capReached || stopCapture.requested) return false;
       const nm = await send({ type: "metrics" }).catch(() => null);
       if (!nm) return false;
+      if (nm.pageText) pageText = nm.pageText; // 1.6.0: keep the freshest page text, so late-loading content is in the saved text too
       if (nm.textLen != null) { // 1.5.9: content still arriving?
         textChanged = prevText != null && nm.textLen !== prevText;
         if (text0 != null && nm.textLen > text0 + 50) textGrew = true;
@@ -151,7 +159,7 @@ async function captureRect(tab, rect, points, kind, title) {
        after load can grow after first fitting — at capture time it can be a
        short empty shell that grows seconds later, and a single step shot in
        ~100 ms would otherwise save that blank shell. */
-    if (extendable && !stopped && !capReached) {
+    if (extendable && capMode === "careful" && !stopped && !capReached) {
       let stable = 0;
       while (stable < 3) {
         await wait(600);
@@ -171,10 +179,11 @@ async function captureRect(tab, rect, points, kind, title) {
        huge capture does not double its runtime; Stop during the re-shoot
        keeps the original stitch. Fixed/sticky elements are shown again for
        the first step, as they were when it was first shot. */
-    if (extendable && textGrew && !stopped && steps.length <= 20) {
+    if (extendable && capMode === "careful" && textGrew && !stopped && steps.length <= 20) {
       await send({ type: "showFixed" }).catch(() => {});
       for (let i = 0; i < steps.length; i++) if ((await runStep(i, true)) === "stop") break;
     }
+    if (capMode === "quick" && textGrew) note = (note ? note + " " : "") + "Quick mode: this page was still loading while capturing, so parts may be blank or unfinished. Re-capture in Careful mode for an evidence-grade copy.";
     if (stopped) note = (note ? note + " " : "") + `Stopped early by you — this is the first ${capturedSteps} page${capturedSteps === 1 ? "" : "s"} only, not the full page.`;
   } finally { await send({ type: "restore", scroll: orig }).catch(() => {}); chrome.action.setBadgeText({ tabId: tab.id, text: "" }); stopCapture.requested = false; // belt and braces: a Stop from this capture must not leak into the next one (the "captureStarting" reset at the next action's start is the main guard)
     captureState = { running: false, step: capturedSteps, total: 0, kind, tabId: tab.id, text: "" }; chrome.tabs.sendMessage(tab.id, { type: "progress", text: null }).catch(() => {}); }
@@ -191,7 +200,7 @@ async function captureRect(tab, rect, points, kind, title) {
   }
   const blob = await out.convertToBlob({ type: "image/png" }), id = Date.now();
   let host = ""; try { host = new URL(tab.url).hostname.replace(/^www\./, ""); } catch {}
-  await saveCapture({ id, blob, w: out.width, h: out.height, title: title || tab.title || "", url: tab.url, host, kind, dpr, note: note || undefined, thumb: await thumbOf(out) });
+  await saveCapture({ id, blob, w: out.width, h: out.height, title: title || tab.title || "", url: tab.url, host, kind, dpr, note: note || undefined, thumb: await thumbOf(out), text: pageText || undefined, meta: { mode: capMode, steps: capturedSteps, totalSteps, textGrew, reshot: capMode === "careful" && textGrew && !stopped && steps.length <= 20, stopped } });
   await chrome.tabs.create({ url: `editor.html?id=${id}`, index: tab.index + 1 });
   return { ok: true, id, note, stopped };
 }
