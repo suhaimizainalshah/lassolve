@@ -277,6 +277,10 @@
     } else { capScrollerPos = null; guardEls = new Set(); }
     if (det.overlayVisible) info = { mode: "overlay-visible", rect: det.overlayVisible };
     const m = metrics();
+    /* 1.6.0: keep the page's visible text with the capture, so screenshots
+       become searchable evidence (Cap's searchable transcripts, adapted).
+       Stored only in this browser's capture library, like the image. */
+    m.pageText = (document.body?.innerText || "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 60000);
     if (info) m.scroller = info;
     if (note) m.note = note;
     return m;
@@ -290,7 +294,7 @@
     guardEls = new Set();
     hideUi(false); if (scroll) scrollTo(scroll.x, scroll.y);
   }
-  function metrics() { const d = document.documentElement, b = document.body; const m = { vw: d.clientWidth || innerWidth, vh: innerHeight, dpr: devicePixelRatio || 1, sx: scrollX, sy: scrollY, docW: Math.max(d.scrollWidth, b?.scrollWidth || 0, d.clientWidth), docH: Math.max(d.scrollHeight, b?.scrollHeight || 0, d.clientHeight), textLen: (b?.innerText || "").trim().length }; if (capScroller) { m.scH = capScroller.scrollHeight; m.scW = capScroller.scrollWidth; } return m; } // 1.5.8: scH lets the background re-measure a nested scroller mid-capture, so a growing page extends the capture instead of stopping at the height measured at the start
+  function metrics() { const d = document.documentElement, b = document.body; const m = { vw: d.clientWidth || innerWidth, vh: innerHeight, dpr: devicePixelRatio || 1, sx: scrollX, sy: scrollY, docW: Math.max(d.scrollWidth, b?.scrollWidth || 0, d.clientWidth), docH: Math.max(d.scrollHeight, b?.scrollHeight || 0, d.clientHeight), textLen: (b?.innerText || "").trim().length, pageText: (b?.innerText || "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 60000) }; if (capScroller) { m.scH = capScroller.scrollHeight; m.scW = capScroller.scrollWidth; } return m; } // 1.5.8: scH lets the background re-measure a nested scroller mid-capture, so a growing page extends the capture instead of stopping at the height measured at the start
 
   /* ---------- page effects ---------- */
   const fx = {}; let fxMouse = { x: innerWidth / 2, y: innerHeight / 2 }, lensShot = null;

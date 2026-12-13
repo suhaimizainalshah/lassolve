@@ -89,6 +89,7 @@ kbd.enter{font:600 11px ui-monospace,monospace;padding:0 5px;border:1px solid rg
     <button class="tb" data-t="text" title="Text (T)" aria-label="Text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg></button>
     <button class="tb" data-t="num" title="Numbered step (N)" aria-label="Numbered step"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M11 9l2-1v8" stroke-linecap="round"/></svg></button>
     <button class="tb" data-t="blur" title="Blur to hide (B)" aria-label="Blur"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="4" height="4" opacity=".9"/><rect x="10" y="4" width="4" height="4" opacity=".5"/><rect x="16" y="4" width="4" height="4" opacity=".8"/><rect x="4" y="10" width="4" height="4" opacity=".4"/><rect x="10" y="10" width="4" height="4" opacity=".9"/><rect x="16" y="10" width="4" height="4" opacity=".3"/><rect x="4" y="16" width="4" height="4" opacity=".7"/><rect x="10" y="16" width="4" height="4" opacity=".3"/><rect x="16" y="16" width="4" height="4" opacity=".9"/></svg></button>
+    <button class="tb" data-t="blackout" title="Black out completely (X)" aria-label="Black out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="14" rx="2" fill="currentColor"/></svg></button>
   </div>
   <div class="grp" id="colors" aria-label="Colour"></div>
   <select id="width" aria-label="Line width"><option value="3">Thin</option><option value="6" selected>Medium</option><option value="10">Thick</option></select>
@@ -117,7 +118,20 @@ kbd.enter{font:600 11px ui-monospace,monospace;padding:0 5px;border:1px solid rg
       <p class="cs-note" id="csNote" aria-live="polite"></p>
       <button class="cs-btn ghost" id="csClear" hidden>Remove crop and exact size</button>
     </section>
-    <section><h2>Shortcuts</h2><p style="margin:.4rem 0 0;font-size:12.5px;color:var(--muted);line-height:1.8"><kbd>A</kbd> arrow <kbd>R</kbd> box <kbd>T</kbd> text <kbd>N</kbd> step <kbd>B</kbd> blur <kbd>C</kbd> crop<br><kbd>Ctrl</kbd>+<kbd>C</kbd> copy <kbd>Ctrl</kbd>+<kbd>S</kbd> download<br>Choose PDF in the format menu for a document, or A4 pages to print.</p></section>
+    <section id="presentSec"><h2>Present</h2>
+      <p class="cs-now">Put the capture on a background with padding and rounded corners, ready to share. Applies to Copy, Download and PDF.</p>
+      <div class="chips"><button class="chip" id="prOn" aria-pressed="false">Frame: off</button></div>
+      <div class="cs-lbl">Background</div>
+      <div class="chips" id="prBg"><button class="chip" data-bg="gradient" aria-pressed="true">Green gold</button><button class="chip" data-bg="white" aria-pressed="false">White</button><button class="chip" data-bg="soft" aria-pressed="false">Soft grey</button><button class="chip" data-bg="dark" aria-pressed="false">Dark</button></div>
+      <div class="cs-grid"><label>Padding (px)<input type="number" id="prPad" min="0" max="400" value="48"></label><label>Corner radius<input type="number" id="prRadius" min="0" max="80" value="12"></label></div>
+      <div class="chips" style="margin-top:.45rem"><button class="chip" id="prShadow" aria-pressed="true">Shadow: on</button></div>
+    </section>
+    <section id="evidenceSec"><h2>Evidence</h2>
+      <p class="cs-now" id="evNow">A record of this capture: page, time, mode, size and a SHA-256 fingerprint of the exported image.</p>
+      <button class="cs-btn" id="evBtn" style="width:100%">Download evidence JSON</button>
+      <button class="cs-btn ghost" id="txtBtn" hidden>Download page text (.txt)</button>
+    </section>
+    <section><h2>Shortcuts</h2><p style="margin:.4rem 0 0;font-size:12.5px;color:var(--muted);line-height:1.8"><kbd>A</kbd> arrow <kbd>R</kbd> box <kbd>T</kbd> text <kbd>N</kbd> step <kbd>B</kbd> blur <kbd>X</kbd> black out <kbd>C</kbd> crop<br><kbd>Ctrl</kbd>+<kbd>C</kbd> copy <kbd>Ctrl</kbd>+<kbd>S</kbd> download<br>Choose PDF in the format menu for a document, or A4 pages to print.</p></section>
     <section><div style="display:flex;justify-content:space-between;align-items:center"><h2>My captures</h2><button class="del" id="delCur" title="Delete this capture">Delete</button></div><div class="lib" id="lib" style="margin-top:8px"></div></section>
   </aside>
 </div>
