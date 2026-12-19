@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Welcome to Lassolve</title><link rel="icon" href="icons/icon32.png">
 <style>
-:root{--bg:#f6f7fb;--panel:#fff;--ink:#14161c;--muted:#5f6675;--line:#e3e6ef;--accent:#4f46e5;--accent2:#06b6d4;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#111318;--panel:#1a1d24;--ink:#eef0f6;--muted:#9aa1b2;--line:#2b2f3b;--accent:#818cf8;--accent2:#22d3ee;color-scheme:dark}}
+:root{--bg:#f6f7fb;--panel:#fff;--ink:#14161c;--muted:#5f6675;--line:#e3e6ef;--accent:#4f46e5;--accent2:#06b6d4;--fill1:#4f46e5;--fill2:#0e7490;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#111318;--panel:#1a1d24;--ink:#eef0f6;--muted:#9aa1b2;--line:#2b2f3b;--accent:#818cf8;--accent2:#22d3ee;--fill1:#4f46e5;--fill2:#0e7490;color-scheme:dark}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
 .wrap{max-width:1000px;margin:0 auto;padding:56px 24px 72px}
 .hero{display:grid;grid-template-columns:1.3fr .7fr;gap:36px;align-items:center}
@@ -11,7 +11,7 @@ h1{font-size:clamp(2rem,4.6vw,3.1rem);line-height:1.06;letter-spacing:-.03em;mar
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:44px 0}
 .c{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
 .c h3{margin:0 0 6px;font-size:1.08rem}.c p{margin:0;color:var(--muted);font-size:.95rem}
-.c .i{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-weight:800;margin-bottom:12px}
+.c .i{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(135deg,var(--fill1),var(--fill2));color:#fff;font-weight:800;margin-bottom:12px} /* 1.6.1: step numbers pass AA on the gradient in both themes */
 h2{font-size:1.45rem;letter-spacing:-.02em;margin:40px 0 12px}
 table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 td{padding:11px 14px;border-bottom:1px solid var(--line)}tr:last-child td{border:0}

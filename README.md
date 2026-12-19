@@ -12,6 +12,10 @@
 - After selecting an area, lasso or element you can also **copy its text**, **find the media inside it**, or **scrape similar items**.
 - **Slides to PDF or PowerPoint (1.5.2):** for a Google Slides presentation published to the web (its address has `/presentation/d/e/…/pub`), where Google offers no download. Lassolve goes to the first slide, captures each slide as it appears, and stops when the slides stop changing; then it builds a **PDF**, a **PowerPoint (.pptx)** file, or both, on your computer. Each slide becomes a picture, so text isn’t editable. Keep the tab in front while it works, and use it only for decks you have the right to copy.
 
+### Fixes in 1.6.1
+
+- **Contrast fixes throughout (WCAG AA).** The Enter hint chip inside the editor's Download button is readable again in light mode (it was white text on a pale chip, 1.14:1; now 8.5:1 or better). Filled buttons, the popup Capture button and its shortcut chip, warning notes, Delete and Stop buttons, toggle tracks, placeholders, focus outlines, disabled states and the progress badge were all measured and brought to AA in light and dark themes. Palette hex labels in the page toolkit now pick black or white by real contrast. See CHANGELOG.md for the full list with before/after ratios. No feature changes.
+
 ### New in 1.6.0 (Cap-inspired)
 
 - **Present your capture.** The editor's Present panel puts the capture on a background (green gold, white, soft grey or dark) with padding, rounded corners and a soft shadow, ready to share in a deck or post. It applies to Copy, Download and PDF, and is remembered per capture.

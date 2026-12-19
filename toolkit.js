@@ -5,13 +5,15 @@
   const send = m => new Promise(res => { try { chrome.runtime.sendMessage(m, r => { void chrome.runtime.lastError; res(r); }); } catch { res(null); } });
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  /* 1.6.1: pick black or white text for a palette swatch by real contrast, so the hex label passes AA on any page colour (the old brightness guess could land near 3.5:1). */
+  const inkOn = hex => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; const L = .2126 * f(parseInt(hex.slice(1, 3), 16)) + .7152 * f(parseInt(hex.slice(3, 5), 16)) + .0722 * f(parseInt(hex.slice(5, 7), 16)); return (L + .05) / .05 >= 1.05 / (L + .05) ? "#000" : "#fff"; };
   const host = location.hostname.replace(/^www\./, "") || "page";
 
   /* ---------- shadow UI ---------- */
   const root = document.createElement("lassolve-ui"); root.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
   const sh = root.attachShadow({ mode: "closed" });
   sh.innerHTML = `<style>
-  :host{--bg:#fff;--panel:#f6f7fb;--ink:#14161c;--muted:#5f6675;--line:#e3e6ef;--accent:#4f46e5;--accent2:#06b6d4;--ok:#16a34a;--warn:#ea580c;color-scheme:light}
+  :host{--bg:#fff;--panel:#f6f7fb;--ink:#14161c;--muted:#5f6675;--line:#e3e6ef;--accent:#4f46e5;--accent2:#06b6d4;--fill1:#4f46e5;--fill2:#0e7490;--ok:#16a34a;--warn:#ea580c;color-scheme:light} /* 1.6.1: --fill1/--fill2 are the filled-button colours in both themes; white text passes AA on them (dark --accent with white text was 2.98:1) */
   @media (prefers-color-scheme:dark){:host{--bg:#16181f;--panel:#1e2129;--ink:#eef0f6;--muted:#9aa1b2;--line:#2c303b;--accent:#818cf8;--accent2:#22d3ee;color-scheme:dark}}
   *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
   .layer{position:fixed;inset:0;pointer-events:auto;cursor:crosshair}
@@ -20,13 +22,13 @@
   .dims{position:fixed;padding:3px 8px;border-radius:6px;background:var(--ink);color:var(--bg);font:600 12px/1.4 ui-monospace,monospace;pointer-events:none}
   svg.lasso{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
   .pick{position:fixed;border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);border-radius:4px;pointer-events:none;transition:all .06s}
-  .pick-label{position:fixed;padding:3px 8px;border-radius:6px;background:var(--accent);color:#fff;font:600 11.5px/1.4 ui-monospace,monospace;pointer-events:none;white-space:nowrap;max-width:60vw;overflow:hidden;text-overflow:ellipsis}
+  .pick-label{position:fixed;padding:3px 8px;border-radius:6px;background:var(--fill1);color:#fff;font:600 11.5px/1.4 ui-monospace,monospace;pointer-events:none;white-space:nowrap;max-width:60vw;overflow:hidden;text-overflow:ellipsis}
   .hint{position:fixed;top:16px;left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;padding:9px 14px;border-radius:12px;background:var(--ink);color:var(--bg);font:600 13px/1.4 system-ui;box-shadow:0 12px 30px -10px rgba(0,0,0,.5);pointer-events:none}
   kbd{font:600 11px ui-monospace,monospace;padding:2px 5px;border-radius:5px;background:color-mix(in srgb,var(--bg) 18%,transparent)}
   .bar{position:fixed;display:flex;gap:4px;padding:5px;border-radius:12px;background:var(--bg);border:1px solid var(--line);box-shadow:0 14px 34px -12px rgba(0,0,0,.45);pointer-events:auto}
   .bar button,.btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 11px;border:0;border-radius:8px;background:transparent;color:var(--ink);font:600 13px system-ui;cursor:pointer;white-space:nowrap}
   .bar button:hover,.btn:hover{background:var(--panel)}
-  .bar button.primary,.btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}
+  .bar button.primary,.btn.primary{background:linear-gradient(135deg,var(--fill1),var(--fill2));color:#fff}
   .bar svg,.btn svg{width:16px;height:16px}
   .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,10px);opacity:0;padding:10px 14px;border-radius:12px;background:var(--ink);color:var(--bg);font:600 13px system-ui;box-shadow:0 14px 30px -12px rgba(0,0,0,.5);transition:.18s;pointer-events:none;max-width:80vw;text-align:center}
   .toast.on{opacity:1;transform:translate(-50%,0)}
@@ -65,9 +67,11 @@
   .row a{color:var(--accent);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
   .row code{font:12px ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
   input[type=search],input[type=number]{height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:13px system-ui;width:100%}
+  input::placeholder{color:var(--muted);opacity:1}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px} /* 1.6.1: visible keyboard focus in the drawer and bar */
   .insp{position:fixed;min-width:240px;max-width:320px;padding:10px 12px;border-radius:12px;background:var(--ink);color:var(--bg);font:12.5px/1.5 system-ui;box-shadow:0 14px 34px -12px rgba(0,0,0,.55);pointer-events:none}
   .insp b{font-weight:700}.insp .k{opacity:.65}
-  .sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid rgba(255,255,255,.4);vertical-align:-2px;margin-right:4px}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid color-mix(in srgb,var(--bg) 40%,transparent);vertical-align:-2px;margin-right:4px} /* 1.6.1: swatch edge visible on the inspector in dark mode too */
   .pal{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px}
   .pal button{height:54px;border:1px solid var(--line);border-radius:10px;cursor:pointer;display:flex;align-items:flex-end;justify-content:center;padding:3px;font:600 10.5px ui-monospace,monospace}
   .fx-halo{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(250,204,21,.35);border:2px solid rgba(250,204,21,.8);pointer-events:none;transition:transform .08s}
@@ -79,7 +83,8 @@
   .fx-keys{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);padding:8px 14px;border-radius:12px;background:rgba(20,22,28,.85);color:#fff;font:700 16px ui-monospace,monospace;pointer-events:none}
   .prog{position:fixed;left:50%;top:16px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;padding:8px 10px 8px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font:600 13px system-ui;pointer-events:auto;box-shadow:0 14px 30px -12px rgba(0,0,0,.5);max-width:88vw}
   .prog span{flex:1}
-  .prog button{flex:none;border:0;border-radius:8px;background:#fff;color:#14161c;font:700 12.5px system-ui;cursor:pointer;padding:7px 12px}
+  .prog button{flex:none;border:1px solid var(--line);border-radius:8px;background:#fff;color:#14161c;font:700 12.5px system-ui;cursor:pointer;padding:7px 12px} /* 1.6.1: edge stays visible when the progress bar is light in dark mode */
+  .prog button:focus-visible{outline-color:var(--bg)}
   .prog button:hover{background:#e8e8ef}
   @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
   </style><div id="app"></div>`;
@@ -594,7 +599,7 @@
           else if (t === "fullpage") { const mm = metrics(); L.capture({ x: 0, y: 0, w: mm.docW, h: mm.docH }, null, "fullpage"); }
           else if (t === "scrape") L.openScraper(); else if (t === "pick") L.pickToScrape(); else if (t === "media") L.openMedia(); else if (t === "hidden") L.openHidden();
           else if (t === "inspect") L.inspector(true); else if (t === "eyedropper") L.eyedropper();
-          else if (t === "palette") { const p = L.palette(); openDrawer("Colours and fonts", [{ name: "Palette", render: (b) => { b.innerHTML = `<p class="muted">The most-used colours and fonts on this page. Click a colour to copy it.</p><div class="pal">${p.colors.map(c => `<button style="background:${c};color:${parseInt(c.slice(1, 3), 16) * .3 + parseInt(c.slice(3, 5), 16) * .59 + parseInt(c.slice(5, 7), 16) * .11 > 150 ? "#000" : "#fff"}" data-c="${c}">${c}</button>`).join("")}</div>`; b.appendChild(tableCard("Fonts", ["Font", "Used in elements"], p.fonts)); b.querySelector(".pal").onclick = async e => { const c = e.target.dataset.c; if (c) { await navigator.clipboard.writeText(c).catch(() => {}); toast(c + " copied"); } }; } }]); }
+          else if (t === "palette") { const p = L.palette(); openDrawer("Colours and fonts", [{ name: "Palette", render: (b) => { b.innerHTML = `<p class="muted">The most-used colours and fonts on this page. Click a colour to copy it.</p><div class="pal">${p.colors.map(c => `<button style="background:${c};color:${inkOn(c)}" data-c="${c}">${c}</button>`).join("")}</div>`; b.appendChild(tableCard("Fonts", ["Font", "Used in elements"], p.fonts)); b.querySelector(".pal").onclick = async e => { const c = e.target.dataset.c; if (c) { await navigator.clipboard.writeText(c).catch(() => {}); toast(c + " copied"); } }; } }]); }
           r = { ok: true }; break;
         }
         case "fx": L.setFx(m.name, m.on).then(reply); return true;
