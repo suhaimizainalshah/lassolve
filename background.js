@@ -49,7 +49,7 @@ async function captureRect(tab, rect, points, kind, title) {
   const report = (step, total, text) => { totalSteps = Math.max(totalSteps, total || 0);
     captureState = { running: true, step, total, kind, tabId: tab.id, text };
     chrome.tabs.sendMessage(tab.id, { type: "progress", text }).catch(() => {});
-    chrome.action.setBadgeText({ tabId: tab.id, text: total > 1 ? `${step}/${total}` : "" });
+    chrome.action.setBadgeText({ tabId: tab.id, text: total > 1 ? `${step}/${total}` : "" }); chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: "#4f46e5" }); chrome.action.setBadgeTextColor?.({ tabId: tab.id, color: "#ffffff" }); /* 1.6.1: explicit badge colours, white on indigo at 6.29:1 instead of browser defaults */
   };
   const send = m => chrome.tabs.sendMessage(tab.id, m), m = await send({ type: "prepare", rect }), dpr = m.dpr;
   const sc = m.scroller || null, note0 = m.note || null;
