@@ -286,6 +286,7 @@
        become searchable evidence (Cap's searchable transcripts, adapted).
        Stored only in this browser's capture library, like the image. */
     m.pageText = (document.body?.innerText || "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 60000);
+    if (msg?.keepHtml) { const h = document.documentElement.outerHTML; m.html = h.slice(0, 5e6); m.htmlCut = h.length > 5e6; } // 1.6.2: only when switched on in the popup
     if (info) m.scroller = info;
     if (note) m.note = note;
     return m;

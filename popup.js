@@ -1,6 +1,6 @@
 /* Lassolve popup */
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
-const PAGE_ONLY = ["area", "fullpage", "visible", "lasso", "element", "scrape", "pick", "media", "hidden", "inspect", "eyedropper", "palette", "slides"];
+const PAGE_ONLY = ["area", "fullpage", "visible", "lasso", "element", "scrape", "pick", "media", "hidden", "inspect", "eyedropper", "palette"];
 let tab;
 /* 1.5.2: "Open in a tab" shows this panel in a full tab, for anyone who can't reach part of the small popup (browser zoom, large
    text, a small screen). The tab remembers which page it was opened for (?for=<tab id>), and tools act on that page. */
@@ -10,7 +10,6 @@ if (FOR) document.documentElement.classList.add("tabmode");
   $("#ver").textContent = "v" + chrome.runtime.getManifest().version;
   if (/Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform)) $("#heroKey").textContent = "⌥⇧A"; // Option+Shift+A on a Mac
   tab = FOR ? await chrome.tabs.get(FOR).catch(() => null) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
-  if (/^https:\/\/docs\.google\.com\/presentation\//.test(tab?.url || "")) $('[data-tool="slides"]')?.classList.add("suggest");   // on a Slides page: point to the tool
   $("#openTab").onclick = e => { e.preventDefault(); chrome.tabs.create({ url: `popup.html?for=${tab?.id || ""}` }); window.close(); };
   fitCheck();
   const ok = /^(https?|file):/.test(tab?.url || "");
@@ -48,6 +47,9 @@ function setModeUi(mode) {
 try { chrome.storage.local.get("lassolveCaptureMode").then(v => setModeUi(v?.lassolveCaptureMode)).catch(() => setModeUi("careful")); } catch { setModeUi("careful"); }
 $("#modeCareful").addEventListener("click", async () => { try { await chrome.storage.local.set({ lassolveCaptureMode: "careful" }); } catch {} setModeUi("careful"); });
 $("#modeQuick").addEventListener("click", async () => { try { await chrome.storage.local.set({ lassolveCaptureMode: "quick" }); } catch {} setModeUi("quick"); });
+/* 1.6.2: page source is kept only if asked for, because it can hold private details that are not visible on the page */
+try { chrome.storage.local.get("lassolveKeepHtml").then(v => ($("#keepHtml").checked = v?.lassolveKeepHtml === true)).catch(() => {}); } catch {}
+$("#keepHtml").addEventListener("change", e => chrome.storage.local.set({ lassolveKeepHtml: e.target.checked }));
 $$("[data-tool]").forEach(b => b.addEventListener("click", async () => {
   /* In a full tab, Chrome's one-time permission from clicking the toolbar icon doesn't apply, so tools that read or capture the page
      need page access. Ask for it once, with Chrome's own prompt; it can be removed any time in the extension's settings. */
@@ -69,7 +71,7 @@ $$("[data-fx]").forEach(b => b.addEventListener("click", async () => {
 /* how many page effects are on, with a quick way to turn them all off */
 function fxSummary() { const n = $$('[data-fx][aria-pressed="true"]').length, c = $("#fxCount"); c.hidden = !n; c.textContent = `${n} on`; $("#fxOff").hidden = !n; }
 $("#fxOff").addEventListener("click", async () => {
-  for (const b of $$('[data-fx][aria-pressed="true"]')) { b.setAttribute("aria-pressed", "false"); await chrome.runtime.sendMessage({ type: "fx", name: b.dataset.fx, on: false }).catch(() => {}); }
+  for (const b of $$('[data-fx][aria-pressed="true"]')) { b.setAttribute("aria-pressed", "false"); await chrome.runtime.sendMessage({ type: "fx", name: b.dataset.fx, on: false, tabId: FOR || undefined }).catch(() => {}); }
   fxSummary(); $("#fx button")?.focus();
 });
 function recent() {

@@ -133,13 +133,19 @@ kbd.enter{font:600 11px ui-monospace,monospace;padding:1px 6px;border:1px solid 
     <section id="evidenceSec"><h2>Evidence</h2>
       <p class="cs-now" id="evNow">A record of this capture: page, time, mode, size and a SHA-256 fingerprint of the exported image.</p>
       <button class="cs-btn" id="evBtn" style="width:100%">Download evidence JSON</button>
+      <button class="cs-btn" id="bunBtn" style="width:100%;margin-top:6px">Download evidence bundle (.zip)</button>
+      <p class="cs-note" id="bunNote" style="overflow-wrap:anywhere" role="status" hidden></p>
       <button class="cs-btn ghost" id="txtBtn" hidden>Download page text (.txt)</button>
+      <p class="cs-note" id="hidNote" role="status" hidden></p>
+      <button class="cs-btn ghost" id="flatBtn" hidden>Delete original and text</button>
+      <p class="cs-now" style="margin-top:8px"><a href="verify.html" target="_blank">Check a bundle</a></p>
     </section>
     <section><h2>Shortcuts</h2><p style="margin:.4rem 0 0;font-size:12.5px;color:var(--muted);line-height:1.8"><kbd>A</kbd> arrow <kbd>R</kbd> box <kbd>T</kbd> text <kbd>N</kbd> step <kbd>B</kbd> blur <kbd>X</kbd> black out <kbd>C</kbd> crop<br><kbd>Ctrl</kbd>+<kbd>C</kbd> copy <kbd>Ctrl</kbd>+<kbd>S</kbd> download<br>Choose PDF in the format menu for a document, or A4 pages to print.</p></section>
     <section><div style="display:flex;justify-content:space-between;align-items:center"><h2>My captures</h2><button class="del" id="delCur" title="Delete this capture">Delete</button></div><div class="lib" id="lib" style="margin-top:8px"></div></section>
   </aside>
 </div>
 <div class="toast" id="toast" role="status"></div>
+<script src="bundle.js"></script>
 <script src="editor.js"></script>
 </body>
 </html>

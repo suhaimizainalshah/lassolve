@@ -10,7 +10,13 @@
 - **Element:** hover to highlight, scroll to step out to the parent or in to a child, then click.
 - **Visible area** or **full page** (Alt+Shift+F). Full pages are scrolled and stitched automatically, and fixed headers appear only once.
 - After selecting an area, lasso or element you can also **copy its text**, **find the media inside it**, or **scrape similar items**.
-- **Slides to PDF or PowerPoint (1.5.2):** for a Google Slides presentation published to the web (its address has `/presentation/d/e/…/pub`), where Google offers no download. Lassolve goes to the first slide, captures each slide as it appears, and stops when the slides stop changing; then it builds a **PDF**, a **PowerPoint (.pptx)** file, or both, on your computer. Each slide becomes a picture, so text isn’t editable. Keep the tab in front while it works, and use it only for decks you have the right to copy.
+
+### New in 1.6.2
+
+- **A capture never includes another tab.** Chrome captures whichever tab is showing. If you switch tabs, move the tab or change the window during a capture, Lassolve now throws that shot away and waits. Go back to carry on, or press Stop to keep what you have.
+- **Hidden means hidden.** After you black out or blur part of a capture, its page text can no longer be downloaded. *Delete original and text* removes the stored original for good.
+- **Evidence bundle.** One ZIP with the exported picture, the original, the page text and a list of SHA-256 fingerprints. Page source is optional and off by default. *Check a bundle* finds changed, missing or extra files without using the internet. It cannot prove that the page was genuine, and someone who rewrites the whole bundle can only be caught by comparing the bundle fingerprint you kept.
+- **Reduced size is stated.** A very tall page that is saved smaller now says so.
 
 ### Fixes in 1.6.1
 
@@ -86,7 +92,7 @@ Lassolve only saves files that a page already serves openly. It does not bypass 
 Works in Chrome 116 or later and other Chromium browsers (Edge, Brave, Opera, Vivaldi, Arc). Chrome doesn't allow extensions on its own pages, the Chrome Web Store or its PDF viewer; recording still works there.
 
 ## Publish on the Chrome Web Store
-1. Upload `Lassolve-extension.zip` in the Chrome Web Store Developer Dashboard.
+1. Zip this folder without `store/`, `tests/` and the `.md` files, then upload it in the Chrome Web Store Developer Dashboard.
 2. Copy the listing text and permission reasons from `store/STORE_LISTING.md`, and upload the screenshots and promo tile from `store/`.
 3. Privacy policy URL: `https://github.com/suhaimizainalshah/Lassolve/blob/main/PRIVACY.md`.
 
@@ -95,10 +101,11 @@ Works in Chrome 116 or later and other Chromium browsers (Edge, Brave, Opera, Vi
 manifest.json    Manifest V3 settings
 background.js    tools, screenshot capture and stitching, storage, downloads, menus, shortcuts
 toolkit.js       on-page tools in a Shadow DOM: selection, effects, inspector, scraper, media, hidden items
-slides.js        Slides to PDF or PowerPoint: steps through a published deck; small built-in PDF and .pptx writers
-tests/           the popup's opening size and fit at 100–250% zoom; Download's position and Enter in the editor; Slides to PDF end to end
+tests/           the popup's opening size and fit at 100–250% zoom; Download's position and Enter in the editor; tab switches, hidden parts and evidence bundles
 popup.html/js    the toolbar panel
 editor.html/js   capture editor and My captures library
+bundle.js        makes and checks evidence bundles
+verify.html/js   the page that checks a bundle
 recorder.html/js screen recorder (with voice meters)
 recorder-gif.js, gifpanel.js, gifmaker.js  GIFs from recordings and video files
 vendor/gifenc.esm.js  GIF encoder (gifenc 1.0.3 by Matt DesLauriers, MIT licence: vendor/gifenc-LICENSE.md)

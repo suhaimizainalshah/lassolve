@@ -1,5 +1,16 @@
 # Lassolve changelog
 
+## 1.6.2 (28 December 2026): right tab, hidden parts, evidence bundle
+
+- **Fixed: another tab could be saved into a capture.** Each shot is now checked before and after. A shot taken during a tab switch or window move is discarded, and the capture waits.
+- **Fixed: blacked-out text could still be downloaded** from the saved page text. The download is blocked once anything is hidden, and the stored original can be deleted.
+- **Fixed:** a blur drawn over a black box showed a blurred copy of what was under it.
+- **Fixed:** tools started from "Open in a tab" ran on Lassolve's own tab, not on the page.
+- **Fixed:** a second capture can no longer start while one is running.
+- **Added:** evidence bundle, and a page to check one offline.
+- **Added:** a note when a very large page is saved at a reduced scale.
+- **Removed:** a menu button whose code was never in this repo, so it did nothing.
+
 ## 1.6.1 (19 December 2026) — contrast fixes
 
 No feature changes. Every fix below was measured against WCAG AA (4.5:1 for normal text, 3:1 for large text and UI components) from the actual CSS colours, in light and dark themes. Ported from the research build's contrast sweep (research 1.6.2); research-only capture features are not included.
