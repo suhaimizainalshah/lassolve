@@ -89,7 +89,7 @@ async function captureRect(tab, rect, points, kind, title) {
      if it grows while capturing, the content was still arriving, and the
      steps shot early must be re-shot once it settles. */
   let text0 = m.textLen ?? null, prevText = text0, textGrew = false, textChanged = false, pageText = m.pageText || null;
-  let stopped = false, capturedSteps = 0, capturedH = 0, totalSteps = 0; // capturedH: document px below capRect.y actually drawn
+  let stopped = false, reshot = false, capturedSteps = 0, capturedH = 0, totalSteps = 0; // capturedH: document px below capRect.y actually drawn
   /* 1.5.7: two scroll planes. The window plane (the old behaviour) scrolls the window and crops
      from the viewport. The scroller plane scrolls a NESTED container (a viewer overlay's
      scroller) and crops from that container's on-screen box instead: the window never moves,
@@ -219,8 +219,8 @@ async function captureRect(tab, rect, points, kind, title) {
        keeps the original stitch. Fixed/sticky elements are shown again for
        the first step, as they were when it was first shot. */
     if (extendable && capMode === "careful" && textGrew && !stopped && steps.length <= 20) {
-      await send({ type: "showFixed" }).catch(() => {});
-      for (let i = 0; i < steps.length; i++) if ((await runStep(i, true)) === "stop") break;
+      await send({ type: "showFixed" }).catch(() => {}); reshot = true;
+      for (let i = 0; i < steps.length; i++) if ((await runStep(i, true)) === "stop") { reshot = false; break; }
     }
     if (capMode === "quick" && textGrew) note = (note ? note + " " : "") + "Quick mode: this page was still loading while capturing, so parts may be blank or unfinished. Re-capture in Careful mode for an evidence-grade copy.";
     if (stopped) note = (note ? note + " " : "") + `Stopped early by you — this is the first ${capturedSteps} page${capturedSteps === 1 ? "" : "s"} only, not the full page.${halted}`;
@@ -241,7 +241,7 @@ async function captureRect(tab, rect, points, kind, title) {
   }
   const blob = await out.convertToBlob({ type: "image/png" }), id = Date.now();
   let host = ""; try { host = new URL(tab.url).hostname.replace(/^www\./, ""); } catch {}
-  await saveCapture({ id, blob, w: out.width, h: out.height, title: title || tab.title || "", url: tab.url, host, kind, dpr, note: note || undefined, thumb: await thumbOf(out), text: pageText || undefined, html: m.html || undefined, sha256: await sha256Hex(await blob.arrayBuffer()), meta: { startedAt, finishedAt: new Date().toISOString(), scale: +scale.toFixed(4), browser: navigator.userAgent, lassolve: chrome.runtime.getManifest().version, htmlCut: m.htmlCut || undefined, mode: capMode, steps: capturedSteps, totalSteps, textGrew, reshot: capMode === "careful" && textGrew && !stopped && steps.length <= 20, stopped } });
+  await saveCapture({ id, blob, w: out.width, h: out.height, title: title || tab.title || "", url: tab.url, host, kind, dpr, note: note || undefined, thumb: await thumbOf(out), text: pageText || undefined, html: m.html || undefined, sha256: await sha256Hex(await blob.arrayBuffer()), meta: { startedAt, finishedAt: new Date().toISOString(), scale: +scale.toFixed(4), browser: navigator.userAgent, lassolve: chrome.runtime.getManifest().version, htmlCut: m.htmlCut || undefined, mode: capMode, steps: capturedSteps, totalSteps, textGrew, reshot, stopped } });
   await chrome.tabs.create({ url: `editor.html?id=${id}`, index: tab.index + 1 });
   return { ok: true, id, note, stopped };
 }

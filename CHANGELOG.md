@@ -1,5 +1,9 @@
 # Lassolve changelog
 
+## 1.6.3 (28 December 2026): growing pages are saved again
+
+- **Fixed: a full-page capture in Careful mode was lost when the page's text grew while it was being captured.** The final save used a variable that no longer existed, so nothing was saved. This has been there since 1.6.0.
+
 ## 1.6.2 (28 December 2026): right tab, hidden parts, evidence bundle
 
 - **Fixed: another tab could be saved into a capture.** Each shot is now checked before and after. A shot taken during a tab switch or window move is discarded, and the capture waits.
