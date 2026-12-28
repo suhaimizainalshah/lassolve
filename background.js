@@ -31,12 +31,40 @@ let lastShot = 0; const wait = ms => new Promise(r => setTimeout(r, ms));
    progress ("Captured 3 of 8 pages so far"). */
 let stopCapture = { requested: false };
 let captureState = { running: false, step: 0, total: 0, kind: "", tabId: null, text: "" };
-async function shot(windowId) {
-  const gap = Date.now() - lastShot; if (gap < 560) await wait(560 - gap);
-  const url = await chrome.tabs.captureVisibleTab(windowId, { format: "png" }); lastShot = Date.now();
-  return createImageBitmap(await (await fetch(url)).blob());
+/* 1.6.2: Chrome captures whichever tab is showing in a window, not a chosen tab. So a tab switch mid-capture used to put the
+   other tab's page into the picture. safeShot captures only while the wanted tab is showing, counts every tab switch and move
+   while the shot is taken, and throws the shot away if anything changed. */
+let tabMoves = 0;
+chrome.tabs.onActivated.addListener(() => tabMoves++); chrome.tabs.onAttached.addListener(() => tabMoves++); chrome.tabs.onDetached.addListener(() => tabMoves++);
+const PAUSE_LIMIT = 240000; // four minutes away from the tab, then save what there is
+/* returns { bmp, moved }, or null when the user pressed Stop, closed the tab or stayed away too long */
+async function safeShot(tabId, onPause) {
+  let moved = false, pausedAt = 0, windowId = null;
+  for (;;) {
+    const t = await chrome.tabs.get(tabId).catch(() => null); if (!t) return null;
+    if (windowId !== null && t.windowId !== windowId) moved = true;
+    windowId = t.windowId;
+    if (!t.active) {
+      moved = true; pausedAt ||= Date.now(); await onPause?.(true);
+      if (stopCapture.requested || Date.now() - pausedAt > PAUSE_LIMIT) return null;
+      await wait(300); continue;
+    }
+    if (pausedAt) { pausedAt = 0; await wait(250); await onPause?.(false); } // let the page paint again after the user comes back
+    const gap = Date.now() - lastShot; if (gap < 560) await wait(560 - gap);
+    const before = tabMoves; let url = null, err = null;
+    if (!(await chrome.tabs.get(tabId).catch(() => null))?.active) continue;
+    try { url = await chrome.tabs.captureVisibleTab(windowId, { format: "png" }); } catch (e) { err = e; }
+    lastShot = Date.now(); await wait(30);
+    const after = await chrome.tabs.get(tabId).catch(() => null); if (!after) return null;
+    if (!after.active || after.windowId !== windowId || tabMoves !== before) { moved = true; if (stopCapture.requested) return null; continue; }
+    if (err) throw err;
+    return { bmp: await createImageBitmap(await (await fetch(url)).blob()), moved };
+  }
 }
+const sha256Hex = async buf => [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map(b => b.toString(16).padStart(2, "0")).join("");
 async function captureRect(tab, rect, points, kind, title) {
+  if (captureState.running) throw new Error("Another capture is still running. Wait for it to finish, or press Stop in the Lassolve popup.");
+  const startedAt = new Date().toISOString();
   /* 1.6.0: two capture modes (Cap's Instant/Studio split, adapted).
      Careful (default): full settle tail, growth extension and late-render
      re-shoots. Quick: shorter scroll waits, no tail, no re-shoots — faster,
@@ -51,7 +79,7 @@ async function captureRect(tab, rect, points, kind, title) {
     chrome.tabs.sendMessage(tab.id, { type: "progress", text }).catch(() => {});
     chrome.action.setBadgeText({ tabId: tab.id, text: total > 1 ? `${step}/${total}` : "" }); chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: "#4f46e5" }); chrome.action.setBadgeTextColor?.({ tabId: tab.id, color: "#ffffff" }); /* 1.6.1: explicit badge colours, white on indigo at 6.29:1 instead of browser defaults */
   };
-  const send = m => chrome.tabs.sendMessage(tab.id, m), m = await send({ type: "prepare", rect }), dpr = m.dpr;
+  const send = m => chrome.tabs.sendMessage(tab.id, m), keepHtml = (await chrome.storage.local.get("lassolveKeepHtml").catch(() => ({})))?.lassolveKeepHtml === true, m = await send({ type: "prepare", rect, keepHtml }).catch(e => { captureState = { running: false, step: 0, total: 0, kind, tabId: tab.id, text: "" }; throw e; }), dpr = m.dpr;
   const sc = m.scroller || null, note0 = m.note || null;
   let note = note0;
   /* 1.5.9: a page can be tall from the start yet still empty — lists render
@@ -85,7 +113,8 @@ async function captureRect(tab, rect, points, kind, title) {
   if (capRect.w <= 0 || capRect.h <= 0) { captureState = { running: false, step: 0, total: 0, kind, tabId: tab.id, text: "" }; throw new Error("Nothing to capture there."); }
   let W = capRect.w * dpr, H = capRect.h * dpr, scale = 1; if (H > 30000) scale = 30000 / H; if (W * H * scale * scale > 2.4e8) scale = Math.sqrt(2.4e8 / (W * H));
   let cv = new OffscreenCanvas(Math.max(1, Math.round(W * scale)), Math.max(1, Math.round(H * scale))), x = cv.getContext("2d"); // 1.5.8: let, so the canvas can grow when the page grows mid-capture
-  const orig = { x: m.sx, y: m.sy };
+  if (scale < 1) note = (note ? note + " " : "") + `This page is too large to save at full size, so the picture was saved at ${Math.round(scale * 100)}% scale.`; // 1.6.2: never shrink without saying so
+  const orig = { x: m.sx, y: m.sy }; let halted = "";
   try {
     await wait(60);
     let fits = capRect.x >= plane.startX && capRect.y >= plane.startY && capRect.x + capRect.w <= plane.startX + plane.vpW + 1 && capRect.y + capRect.h <= plane.startY + plane.vpH + 1;
@@ -140,7 +169,17 @@ async function captureRect(tab, rect, points, kind, title) {
       let pos = { sx: plane.startX, sy: plane.startY, boxLeft: sc?.boxLeft, boxTop: sc?.boxTop };
       if (!fits) { const r = await plane.scroll(steps[i][0], steps[i][1]); pos = { sx: r.sx, sy: r.sy, boxLeft: r.boxLeft, boxTop: r.boxTop }; if (i > 0) await send({ type: "hideFixed" }); }
       report(i + 1, steps.length, reshoot ? `The page finished loading while capturing — re-shooting page ${i + 1} of ${steps.length} so nothing is blank` : `Captured ${i + 1} of ${steps.length} pages so far — press Stop in the Lassolve popup to keep what you have`);
-      const bmp = await shot(tab.windowId);
+      const got = await safeShot(tab.id, async away => {
+        captureState = { ...captureState, text: away ? "Paused: go back to the page to carry on, or press Stop to keep what you have" : `Captured ${capturedSteps} of ${steps.length} pages so far` };
+        if (away) return chrome.action.setBadgeText({ tabId: tab.id, text: "wait" }).catch(() => {});
+        await plane.scroll(fits ? plane.startX : steps[i][0], fits ? plane.startY : steps[i][1]); // the user may have scrolled on the way back
+      });
+      if (!got) { if (!reshoot) stopped = true; else halted = " The last check for late content was cut short."; if (!stopCapture.requested) halted = " The capture ended because its tab was closed or left for too long."; return "stop"; }
+      const bmp = got.bmp;
+      if (got.moved) { // back after a switch or a window move: the page must still be the same size, or the pieces won't line up
+        const now = await send({ type: "metrics" }).catch(() => null);
+        if (!now || now.vw !== m.vw || now.vh !== m.vh || now.dpr !== dpr) { bmp.close(); stopped = true; halted = " The window changed size during the capture."; return "stop"; }
+      }
       const vx0 = Math.max(capRect.x, pos.sx), vy0 = Math.max(capRect.y, pos.sy), vx1 = Math.min(capRect.x + capRect.w, pos.sx + plane.vpW), vy1 = Math.min(capRect.y + capRect.h, pos.sy + plane.vpH);
       if (vx1 > vx0 && vy1 > vy0) { const s0 = plane.screen(pos, vx0, vy0); x.drawImage(bmp, s0.x * dpr, s0.y * dpr, (vx1 - vx0) * dpr, (vy1 - vy0) * dpr, (vx0 - capRect.x) * dpr * scale, (vy0 - capRect.y) * dpr * scale, (vx1 - vx0) * dpr * scale, (vy1 - vy0) * dpr * scale); capturedH = Math.max(capturedH, vy1 - capRect.y); }
       bmp.close();
@@ -184,9 +223,11 @@ async function captureRect(tab, rect, points, kind, title) {
       for (let i = 0; i < steps.length; i++) if ((await runStep(i, true)) === "stop") break;
     }
     if (capMode === "quick" && textGrew) note = (note ? note + " " : "") + "Quick mode: this page was still loading while capturing, so parts may be blank or unfinished. Re-capture in Careful mode for an evidence-grade copy.";
-    if (stopped) note = (note ? note + " " : "") + `Stopped early by you — this is the first ${capturedSteps} page${capturedSteps === 1 ? "" : "s"} only, not the full page.`;
+    if (stopped) note = (note ? note + " " : "") + `Stopped early by you — this is the first ${capturedSteps} page${capturedSteps === 1 ? "" : "s"} only, not the full page.${halted}`;
+    else if (halted) note = (note ? note + " " : "") + halted.trim();
   } finally { await send({ type: "restore", scroll: orig }).catch(() => {}); chrome.action.setBadgeText({ tabId: tab.id, text: "" }); stopCapture.requested = false; // belt and braces: a Stop from this capture must not leak into the next one (the "captureStarting" reset at the next action's start is the main guard)
     captureState = { running: false, step: capturedSteps, total: 0, kind, tabId: tab.id, text: "" }; chrome.tabs.sendMessage(tab.id, { type: "progress", text: null }).catch(() => {}); }
+  if (!capturedSteps) throw new Error("Nothing was captured. Keep the page in front while Lassolve captures it.");
   let out = cv;
   if (stopped && capturedH > 0) { // crop the canvas to what was actually drawn; the rest would be blank
     const ch = Math.max(1, Math.round(capturedH * dpr * scale));
@@ -200,9 +241,15 @@ async function captureRect(tab, rect, points, kind, title) {
   }
   const blob = await out.convertToBlob({ type: "image/png" }), id = Date.now();
   let host = ""; try { host = new URL(tab.url).hostname.replace(/^www\./, ""); } catch {}
-  await saveCapture({ id, blob, w: out.width, h: out.height, title: title || tab.title || "", url: tab.url, host, kind, dpr, note: note || undefined, thumb: await thumbOf(out), text: pageText || undefined, meta: { mode: capMode, steps: capturedSteps, totalSteps, textGrew, reshot: capMode === "careful" && textGrew && !stopped && steps.length <= 20, stopped } });
+  await saveCapture({ id, blob, w: out.width, h: out.height, title: title || tab.title || "", url: tab.url, host, kind, dpr, note: note || undefined, thumb: await thumbOf(out), text: pageText || undefined, html: m.html || undefined, sha256: await sha256Hex(await blob.arrayBuffer()), meta: { startedAt, finishedAt: new Date().toISOString(), scale: +scale.toFixed(4), browser: navigator.userAgent, lassolve: chrome.runtime.getManifest().version, htmlCut: m.htmlCut || undefined, mode: capMode, steps: capturedSteps, totalSteps, textGrew, reshot: capMode === "careful" && textGrew && !stopped && steps.length <= 20, stopped } });
   await chrome.tabs.create({ url: `editor.html?id=${id}`, index: tab.index + 1 });
   return { ok: true, id, note, stopped };
+}
+
+/* 1.6.2: a popup opened in its own tab names the page it is for. Before, that was ignored and the tool ran on the popup's own tab. */
+async function toolTab(id, show) {
+  if (!id) return (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  const t = await chrome.tabs.get(id).catch(() => null); if (t && show && !t.active) { await chrome.tabs.update(id, { active: true }); await wait(150); } return t;
 }
 
 /* ---------- messages ---------- */
@@ -210,11 +257,11 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === "stopCapture") { stopCapture.requested = true; reply({ ok: true, stopped: true }); return false; } // 1.5.8: from the popup or the on-page bar; the stitch loop checks after each step
   if (m.type === "captureStarting") { stopCapture.requested = false; reply({ ok: true }); return false; } // 1.5.8: the content script sends this at a capture action's true start (before any setup), so a Stop left over from a previous capture never cuts the next one short
   if (m.type === "captureState") { reply(captureState); return false; } // 1.5.8: what the popup polls for live progress
-  if (m.type === "run") { (async () => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); reply(await runTool(tab, m.tool)); })(); return true; }
+  if (m.type === "run") { (async () => { const tab = await toolTab(m.tabId, true); reply(await runTool(tab, m.tool)); })(); return true; }
   if (m.type === "captureRect" && sender.tab) { captureRect(sender.tab, m.rect, m.points, m.kind, m.title).then(reply).catch(e => reply({ error: "Couldn’t capture this page: " + (e.message || e) })); return true; }
-  if (m.type === "snap" && sender.tab) { (async () => { try { const url = await chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: "jpeg", quality: 85 }); const b = await createImageBitmap(await (await fetch(url)).blob()); reply({ url, w: b.width, h: b.height }); } catch { reply(null); } })(); return true; }
+  if (m.type === "snap" && sender.tab) { (async () => { try { if (!(await chrome.tabs.get(sender.tab.id)).active) return reply(null); const before = tabMoves, url = await chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: "jpeg", quality: 85 }); await wait(30); if (tabMoves !== before) return reply(null); const b = await createImageBitmap(await (await fetch(url)).blob()); reply({ url, w: b.width, h: b.height }); } catch { reply(null); } })(); return true; }
   if (m.type === "download") { chrome.downloads.download({ url: m.url, filename: m.filename?.replace(/[\\:*?"<>|]+/g, "_"), conflictAction: "uniquify" }).then(id => reply({ id })).catch(e => reply({ error: String(e) })); return true; }
-  if (m.type === "fx") { (async () => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); try { await inject(tab.id); reply(await chrome.tabs.sendMessage(tab.id, m)); } catch (e) { reply({ error: String(e) }); } })(); return true; }
+  if (m.type === "fx") { (async () => { const tab = await toolTab(m.tabId); try { await inject(tab.id); reply(await chrome.tabs.sendMessage(tab.id, m)); } catch (e) { reply({ error: String(e) }); } })(); return true; }
 });
 
 /* ---------- menus and shortcuts ---------- */

@@ -18,7 +18,7 @@ function setTool(t) { const was = tool; tool = t; if ((was === "crop") !== (t ==
 $("#tools").onclick = e => { const b = e.target.closest("[data-t]"); if (b) setTool(b.dataset.t); };
 const snap = () => JSON.stringify({ objs, crop, out, present });
 function commit() { hist.push(snap()); if (hist.length > 60) hist.shift(); fut = []; sync(); }
-function sync() { $("#undo").disabled = !hist.length; $("#redo").disabled = !fut.length; }
+function sync() { queueMicrotask(syncHidden); $("#undo").disabled = !hist.length; $("#redo").disabled = !fut.length; }
 function undo() { if (!hist.length) return; fut.push(snap()); ({ objs, crop, out = null, present = { on: false, bg: "gradient", pad: 48, radius: 12, shadow: true } } = JSON.parse(hist.pop())); sync(); layout(); draw(); syncCrop(); syncPresent(); }
 function redo() { if (!fut.length) return; hist.push(snap()); ({ objs, crop, out = null, present = { on: false, bg: "gradient", pad: 48, radius: 12, shadow: true } } = JSON.parse(fut.pop())); sync(); layout(); draw(); syncCrop(); syncPresent(); }
 $("#undo").onclick = undo; $("#redo").onclick = redo;
@@ -51,7 +51,7 @@ function layout() {
 }
 function render(c, k, a, preview) {
   const x = c.getContext("2d"); x.save(); x.scale(k, k); x.translate(-a.x, -a.y); x.drawImage(img, 0, 0);
-  for (const o of objs) paint(x, o);
+  objs.forEach((o, i) => { paint(x, o); if (o.t === "blur") objs.slice(0, i).filter(b => b.t === "blackout").forEach(b => paint(x, b)); }); // 1.6.2: blur redraws the original picture, so black boxes under it go back on top
   if (preview) paint(x, preview);
   x.restore();
 }
@@ -275,7 +275,7 @@ function syncPresent() {
   if (document.activeElement !== $("#prPad")) $("#prPad").value = present.pad;
   if (document.activeElement !== $("#prRadius")) $("#prRadius").value = present.radius;
   $("#prShadow").textContent = present.shadow ? "Shadow: on" : "Shadow: off"; $("#prShadow").setAttribute("aria-pressed", present.shadow);
-  if (cap?.text) $("#txtBtn").hidden = false;
+  syncHidden();
   if (cap?.meta) $("#evNow").textContent = `Captured in ${cap.meta.mode} mode, ${cap.meta.steps} of ${cap.meta.totalSteps} pages${cap.meta.reshot ? ", with late-render re-shoots" : ""}. The evidence file adds a SHA-256 fingerprint of the exported image.`;
 }
 function presentChanged() { layout(); draw(); persist(); }
@@ -287,20 +287,59 @@ $("#prShadow").onclick = () => { commit(); present.shadow = !present.shadow; syn
 async function sha256Hex(buf) { const h = await crypto.subtle.digest("SHA-256", buf); return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join(""); }
 $("#evBtn").onclick = async () => {
   if (!cap || !img) return;
+  saveAs(new Blob([JSON.stringify((await evidence()).rec, null, 2)], { type: "application/json" }), "evidence.json");
+  toast("Evidence JSON saved");
+};
+function saveAs(blob, end) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${cap.host || "capture"}-${new Date(cap.id).toISOString().slice(0, 19).replace(/[:T]/g, "-")}-${end}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+async function evidence() {
   const c = exportCanvas(), b = await new Promise(r => c.toBlob(r, "image/png"));
   const rec = {
     tool: "Lassolve", version: chrome.runtime.getManifest().version, ruleset: "capture-evidence@1",
     capturedAt: new Date(cap.id).toISOString(), exportedAt: new Date().toISOString(),
     page: { title: cap.title || "", url: cap.url || "", host: cap.host || "" },
-    capture: { kind: cap.kind || "", mode: cap.meta?.mode || "careful (pre-1.6.0 record)", steps: cap.meta?.steps ?? null, totalSteps: cap.meta?.totalSteps ?? null, textGrewWhileCapturing: cap.meta?.textGrew ?? null, reshotLateRender: cap.meta?.reshot ?? null, stoppedEarly: cap.meta?.stopped ?? null, note: cap.note || null },
+    capture: { kind: cap.kind || "", mode: cap.meta?.mode || "careful (pre-1.6.0 record)", steps: cap.meta?.steps ?? null, totalSteps: cap.meta?.totalSteps ?? null, textGrewWhileCapturing: cap.meta?.textGrew ?? null, reshotLateRender: cap.meta?.reshot ?? null, stoppedEarly: cap.meta?.stopped ?? null, startedAt: cap.meta?.startedAt ?? null, finishedAt: cap.meta?.finishedAt ?? null, scale: cap.meta?.scale ?? null, browser: cap.meta?.browser ?? null, capturedWithVersion: cap.meta?.lassolve ?? null, originalSha256AtCapture: cap.sha256 ?? null, originalDeleted: !!cap.flattened, note: cap.note || null },
     image: { width: c.width, height: c.height, sourceWidth: img.width, sourceHeight: img.height, devicePixelRatio: cap.dpr || 1, crop: crop || null, exactSize: out || null, presentation: present.on ? present : null, annotations: objs.length, sha256Png: await sha256Hex(await b.arrayBuffer()) },
     limits: "The fingerprint covers this exported PNG exactly. It proves the file has not changed since export; it does not prove the page itself was genuine. Annotations, crop and presentation are edits made in Lassolve after capture.",
   };
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(rec, null, 2)], { type: "application/json" })); a.download = `${cap.host || "capture"}-${new Date(cap.id).toISOString().slice(0, 19).replace(/[:T]/g, "-")}-evidence.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  toast("Evidence JSON saved");
+  return { rec, png: b };
+}
+
+/* ---------- hidden parts and the evidence bundle (1.6.2) ---------- */
+/* Black out, blur and crop change only the exported picture. The page text, page source and original picture still hold what was
+   hidden, so none of them may leave Lassolve while anything is hidden. */
+const hides = () => objs.some(o => o.t === "blackout" || o.t === "blur");
+function syncHidden() {
+  const h = hides(), more = !!(cap && !cap.flattened);
+  $("#txtBtn").hidden = !cap?.text; $("#txtBtn").disabled = h;
+  $("#flatBtn").hidden = !(h && more); $("#hidNote").hidden = !(h || cap?.flattened);
+  $("#hidNote").textContent = cap?.flattened ? "The original picture, page text and page source of this capture were deleted. What you hid is gone for good." : "You hid part of this capture, so its page text can't be downloaded and a bundle leaves out the original. The original is still stored in this browser until you delete it.";
+}
+$("#bunBtn").onclick = async () => {
+  if (!cap || !img) return; toast("Making your evidence bundle…");
+  const { rec, png } = await evidence(), files = [["exported.png", new Uint8Array(await png.arrayBuffer())]], withheld = [], T = new TextEncoder();
+  const why = hides() ? "Part of the picture was hidden with black out or blur." : crop ? "The picture was cropped." : cap.flattened ? "The original was deleted by the user." : "";
+  if (why) withheld.push({ files: ["original.png", "page-text.txt", "page.html.txt"], reason: why });
+  else {
+    files.push(["original.png", new Uint8Array(await cap.blob.arrayBuffer())]);
+    if (cap.text) files.push(["page-text.txt", T.encode(cap.text)]);
+    if (cap.html) files.push(["page.html.txt", T.encode(cap.html)]); // .txt, so opening the bundle never runs the page
+  }
+  const { zip, fingerprint } = await LassolveBundle.make(files, { ...rec, withheld });
+  saveAs(new Blob([zip], { type: "application/zip" }), "evidence-bundle.zip");
+  $("#bunNote").hidden = false; $("#bunNote").textContent = `Bundle fingerprint: ${fingerprint}. Keep it somewhere separate, such as an email to yourself. Anyone checking the bundle can compare it.`;
+  toast(why ? "Bundle saved without the original, because part of it is hidden" : "Evidence bundle saved");
+};
+$("#flatBtn").onclick = async () => {
+  if (!cap || !hides() || !confirm("Delete the original picture, page text and page source? The hidden parts can't be brought back, and Undo will not restore them.")) return;
+  const a = crop || full(), c = document.createElement("canvas"); c.width = Math.round(a.w); c.height = Math.round(a.h); render(c, 1, a);
+  const blob = await new Promise(r => c.toBlob(r, "image/png")), k = Math.min(1, 240 / c.width), t = document.createElement("canvas");
+  t.width = Math.max(1, Math.round(c.width * k)); t.height = Math.max(1, Math.round(c.height * k)); t.getContext("2d").drawImage(c, 0, 0, t.width, t.height);
+  Object.assign(cap, { blob, w: c.width, h: c.height, thumb: t.toDataURL("image/jpeg", .7), flattened: true }); delete cap.text; delete cap.html;
+  img = await createImageBitmap(blob); objs = []; crop = null; hist = []; fut = []; await persist();
+  sync(); layout(); draw(); syncCrop(); syncPresent(); library(cap.id); toast("Original deleted. The hidden parts are gone.");
 };
 $("#txtBtn").onclick = () => {
-  if (!cap?.text) return;
+  if (!cap?.text || hides()) return;
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([`Title: ${cap.title || ""}\nURL: ${cap.url || ""}\nCaptured: ${new Date(cap.id).toISOString()}\n\n${cap.text}`], { type: "text/plain" })); a.download = `${cap.host || "capture"}-${new Date(cap.id).toISOString().slice(0, 10)}-page-text.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   toast("Page text saved");
 };

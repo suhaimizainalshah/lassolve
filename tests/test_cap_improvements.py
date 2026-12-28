@@ -56,8 +56,11 @@ with sync_playwright() as pw:
     assert rec["image"]["width"] == 1296, rec["image"]
     print("PASS evidence JSON:", rec["image"]["sha256Png"][:12], "...")
 
+    # 1.6.2: while part of the picture is hidden the text can't be downloaded; undo brings it back
     # page text download is offered and carries the stored text
     assert p.locator("#txtBtn").is_visible(), "page text button should show when text was stored"
+    assert p.locator("#txtBtn").is_disabled(), "page text must be blocked while something is blacked out"
+    p.click("#undo"); p.wait_for_timeout(200)
     with p.expect_download() as dl2:
         p.click("#txtBtn")
     tpath = Path(tempfile.mkdtemp()) / "page.txt"
