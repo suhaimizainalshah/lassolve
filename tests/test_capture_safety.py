@@ -12,6 +12,7 @@ HEAD = "<!doctype html><meta charset=utf-8><title>x</title><style>body{margin:0}
 (site / "tall.html").write_text(HEAD + '<div style="height:3000px;background:#00f">Name: ALICE-SECRET</div>')
 (site / "other.html").write_text(HEAD + '<div style="height:900px;background:#f00">PRIVATE</div>')
 (site / "huge.html").write_text(HEAD + '<div style="height:60000px;background:#00f">A</div>')
+(site / "grow.html").write_text(HEAD + "<p>" + "Start text here. " * 20 + "<div id=a style='height:3000px;font-size:30px'></div><script>let i=0;const k=setInterval(()=>{a.append('More text that arrives late. ');if(++i>25)clearInterval(k)},100)</script>")
 handler = functools.partial(type("Quiet", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None}), directory=str(site))
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler); threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -34,6 +35,12 @@ with sync_playwright() as pw:
             other.wait_for_timeout(250); e = next((p for p in ctx.pages if "editor.html" in p.url), None)
             if e: e.wait_for_timeout(700); return e
         raise AssertionError("the editor never opened")
+
+    # 1.6.3: a page whose text grows during the capture is saved and re-shot
+    g = ctx.new_page(); g.goto(URL + "/grow.html"); G = tid(g.url); show(G); g.wait_for_timeout(150)
+    r = sw.evaluate("t => inject(t).then(() => chrome.tabs.get(t)).then(x => captureRect(x, { x: 0, y: 0, w: 1200, h: 3300 }, null, 'fullpage'))", G); assert r["ok"], r
+    m = sw.evaluate("async () => { const d = await db(); return new Promise(r => { const q = d.transaction('caps').objectStore('caps').getAll(); q.onsuccess = () => r(q.result.pop().meta); }); }"); assert m["textGrew"] and m["reshot"], m
+    e = editor(); e.close(); g.close(); print("PASS a page that grows during the capture")
 
     # leave during the capture, wait, scroll nothing, come back: the full page is saved and holds no other tab
     for delay in (300, 700, 1000, 1500):
